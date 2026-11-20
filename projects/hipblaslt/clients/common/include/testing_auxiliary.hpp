@@ -29,7 +29,6 @@
 #include "client_process.hpp"
 #include "flops.hpp"
 #include "hipblaslt_datatype2string.hpp"
-#include "hipblaslt_init.hpp"
 #include "hipblaslt_math.hpp"
 #include "hipblaslt_random.hpp"
 #include "hipblaslt_test.hpp"
@@ -49,7 +48,6 @@
 #include "utility.hpp"
 #endif
 #include "hipBuffer.hpp"
-#include "unit.hpp"
 #include "utility.hpp"
 #include <limits>
 #include <regex>

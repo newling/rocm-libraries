@@ -7,18 +7,17 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#include <algorithm>
 #include <complex>
-#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
+#include <roc/hostnumerics/validation.hpp>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
-
-#include <roc/hostnumerics/tensor.hpp>
 
 #include "bindings.hpp"
 
@@ -27,9 +26,6 @@ using namespace nb::literals;
 using namespace roc::hostnumerics;
 
 namespace {
-constexpr ScalarConversionOptions decodeOptions{IntegerRounding::TowardZero,
-                                                IntegerOverflow::ModuloWrap};
-
 std::vector<size_t> dimensions(const Shape& shape) {
     return {shape.dimensions().begin(), shape.dimensions().end()};
 }
@@ -38,14 +34,28 @@ std::vector<ptrdiff_t> strides(const Layout& layout) {
     return {layout.strides().begin(), layout.strides().end()};
 }
 
-template <typename Value>
-void appendTensorValues(nb::list& result, const Tensor& tensor) {
-    tensor.shape().forEachCoordinateLastDimensionFastest([&](std::span<const size_t> indices) {
-        result.append(tensor.loadAs<Value>(indices, decodeOptions));
-    });
+template <typename Value, typename Tag>
+Value loadTensorValue(std::span<const std::byte> storage, ptrdiff_t logicalOffset) {
+    return detail::decodeScalarKnown<Tag, Value>(storage, logicalOffset);
 }
 
-nb::list tensorValues(const Tensor& tensor) {
+template <typename Value>
+void appendTensorValues(nb::list& result, Tensor tensor) {
+    using LoadFunction = Value (*)(std::span<const std::byte>, ptrdiff_t);
+    const LoadFunction load = visitScalarType(
+        tensor.type(), []<typename Tag>() -> LoadFunction { return &loadTensorValue<Value, Tag>; });
+    const auto storage = tensor.rawEncodedBackingStorage();
+    const auto& layout = tensor.layout();
+    tensor.shape().forEachCoordinateLastDimensionFastest(
+        IndexRange::all(tensor.shape().elementCount()),
+        [&](size_t, std::span<const size_t> indices) {
+            const auto offset = layout.elementOffset(indices);
+            if (!offset) throw std::runtime_error(offset.error().message());
+            result.append(load(storage, *offset));
+        });
+}
+
+nb::list tensorValues(Tensor tensor) {
     nb::list result;
     const ScalarCategory category = scalarTypeInfo(tensor.type()).category;
     switch (category) {
@@ -73,19 +83,87 @@ nb::list tensorValues(const Tensor& tensor) {
 nb::object tensorItem(const Tensor& tensor) {
     switch (scalarTypeInfo(tensor.type()).category) {
         case ScalarCategory::Boolean:
-            return nb::cast(tensor.item<bool>(decodeOptions));
+            return nb::cast(tensor.item<bool>());
         case ScalarCategory::SignedInteger:
-            return nb::cast(tensor.item<int64_t>(decodeOptions));
+            return nb::cast(tensor.item<int64_t>());
         case ScalarCategory::UnsignedInteger:
-            return nb::cast(tensor.item<uint64_t>(decodeOptions));
+            return nb::cast(tensor.item<uint64_t>());
         case ScalarCategory::Complex:
-            return nb::cast(tensor.item<std::complex<double>>(decodeOptions));
+            return nb::cast(tensor.item<std::complex<double>>());
         case ScalarCategory::FloatingPoint:
-            return nb::cast(tensor.item<double>(decodeOptions));
+            return nb::cast(tensor.item<double>());
         case ScalarCategory::Count:
             break;
     }
     throw std::runtime_error("Tensor item has an invalid scalar type.");
+}
+
+struct NumpyStorageType {
+    ScalarType type;
+    size_t itemSize;
+};
+
+class ReadOnlyPythonBuffer {
+   public:
+    explicit ReadOnlyPythonBuffer(nb::handle owner) {
+        if (PyObject_GetBuffer(owner.ptr(), &m_view, PyBUF_RECORDS_RO) != 0)
+            throw nb::python_error();
+    }
+
+    ReadOnlyPythonBuffer(const ReadOnlyPythonBuffer&) = delete;
+    ReadOnlyPythonBuffer& operator=(const ReadOnlyPythonBuffer&) = delete;
+
+    ~ReadOnlyPythonBuffer() {
+        PyBuffer_Release(&m_view);
+    }
+
+    const Py_buffer& view() const {
+        return m_view;
+    }
+
+   private:
+    Py_buffer m_view{};
+};
+
+NumpyStorageType numpyStorageType(nb::handle array) {
+    const nb::object dtype = array.attr("dtype");
+    if (!nb::cast<bool>(dtype.attr("isnative")))
+        throw std::runtime_error("Tensor.from_numpy requires a native-endian NumPy dtype.");
+
+    const std::string kind = nb::cast<std::string>(dtype.attr("kind"));
+    const size_t itemSize = nb::cast<size_t>(dtype.attr("itemsize"));
+    if (kind.size() == 1) {
+        switch (kind[0]) {
+            case 'b':
+                if (itemSize == 1) return {ScalarType::Boolean, itemSize};
+                break;
+            case 'u':
+                if (itemSize == 1) return {ScalarType::UInt8, itemSize};
+                if (itemSize == 2) return {ScalarType::UInt16, itemSize};
+                if (itemSize == 4) return {ScalarType::UInt32, itemSize};
+                if (itemSize == 8) return {ScalarType::UInt64, itemSize};
+                break;
+            case 'i':
+                if (itemSize == 1) return {ScalarType::Int8, itemSize};
+                if (itemSize == 2) return {ScalarType::Int16, itemSize};
+                if (itemSize == 4) return {ScalarType::Int32, itemSize};
+                if (itemSize == 8) return {ScalarType::Int64, itemSize};
+                break;
+            case 'f':
+                if (itemSize == 2) return {ScalarType::Float16, itemSize};
+                if (itemSize == 4) return {ScalarType::Float32, itemSize};
+                if (itemSize == 8) return {ScalarType::Float64, itemSize};
+                break;
+            case 'c':
+                if (itemSize == 8) return {ScalarType::ComplexFloat32, itemSize};
+                if (itemSize == 16) return {ScalarType::ComplexFloat64, itemSize};
+                break;
+        }
+    }
+
+    throw std::runtime_error(
+        "Tensor.from_numpy supports only exact native NumPy bool, integer, "
+        "float16/32/64, and complex64/128 storage dtypes.");
 }
 
 std::optional<ptrdiff_t> elementProduct(ptrdiff_t left, ptrdiff_t right) {
@@ -95,13 +173,6 @@ std::optional<ptrdiff_t> elementProduct(ptrdiff_t left, ptrdiff_t right) {
         (left < 0 && ((right > 0 && left < min / right) || (right < 0 && left < max / right))))
         return std::nullopt;
     return left * right;
-}
-
-bool isNumpyArrayOrBoolean(nb::handle value) {
-    // A NumPy index object can only exist once NumPy has been imported.
-    const nb::handle numpy(PyDict_GetItemString(PyImport_GetModuleDict(), "numpy"));
-    return numpy.is_valid() && (nb::isinstance(value, numpy.attr("bool_")) ||
-                                nb::isinstance(value, numpy.attr("ndarray")));
 }
 
 Tensor tensorGetItem(const Tensor& tensor, nb::handle key) {
@@ -164,8 +235,10 @@ Tensor tensorGetItem(const Tensor& tensor, nb::handle key) {
             viewStrides.push_back(product.value_or(stride));
             empty = empty || length == 0;
         } else {
+            const nb::module_ numpy = nb::module_::import_("numpy");
             if (!PyIndex_Check(selection.ptr()) || PyBool_Check(selection.ptr()) ||
-                (!PyLong_Check(selection.ptr()) && isNumpyArrayOrBoolean(selection)))
+                nb::isinstance(selection, numpy.attr("bool_")) ||
+                nb::isinstance(selection, numpy.attr("ndarray")))
                 throw std::runtime_error(
                     "Tensor indexing accepts integer positions and slices, None, and ellipsis.");
             const nb::object integer = nb::steal<nb::object>(PyNumber_Index(selection.ptr()));
@@ -200,59 +273,147 @@ Tensor tensorGetItem(const Tensor& tensor, nb::handle key) {
         Layout(Shape(std::move(viewDimensions)), std::move(viewStrides), offset));
 }
 
-Tensor tensorFromStorage(ScalarType type, Layout layout, nb::handle storage) {
-    const nb::object view = nb::steal<nb::object>(PyMemoryView_FromObject(storage.ptr()));
-    if (!view.is_valid()) throw nb::python_error();
-    const Py_buffer* buffer = PyMemoryView_GET_BUFFER(view.ptr());
-    if (!PyBuffer_IsContiguous(buffer, 'C'))
-        throw nb::value_error("Encoded backing storage must be C-contiguous.");
-    return Tensor::copyEncodedBackingStorage(
-        type, std::move(layout),
-        {static_cast<const std::byte*>(buffer->buf), static_cast<size_t>(buffer->len)});
+size_t checkedStorageBytes(size_t elementCount, size_t itemSize) {
+    if (itemSize != 0 && elementCount > std::numeric_limits<size_t>::max() / itemSize)
+        throw std::runtime_error("NumPy Tensor storage byte count overflow.");
+    return elementCount * itemSize;
 }
 
-Tensor tensorFromValues(ScalarType type, std::vector<size_t> dimensions,
-                        const std::vector<nb::object>& values,
-                        const ScalarConversionOptions& options) {
-    const Shape shape(std::move(dimensions));
-    if (values.size() != shape.elementCount())
-        throw nb::value_error("Tensor value count does not match shape.");
-    Tensor result(type, shape);
-    shape.forEachCoordinateLastDimensionFastest([&](size_t i, std::span<const size_t> indices) {
-        const nb::object& value = values[i];
-        if (PyLong_Check(value.ptr())) {
-            int overflow = 0;
-            const auto integer = PyLong_AsLongLongAndOverflow(value.ptr(), &overflow);
-            if (overflow > 0) {
-                const auto positive = PyLong_AsUnsignedLongLong(value.ptr());
-                if (PyErr_Occurred()) throw nb::python_error();
-                result.storeFrom(indices, static_cast<uint64_t>(positive), options);
-            } else {
-                if (overflow < 0) throw std::overflow_error("Tensor integer is below INT64_MIN.");
-                result.storeFrom(indices, static_cast<int64_t>(integer), options);
-            }
-        } else if (PyFloat_Check(value.ptr())) {
-            result.storeFrom(indices, PyFloat_AsDouble(value.ptr()), options);
-        } else if (PyComplex_Check(value.ptr())) {
-            result.storeFrom(indices, nb::cast<std::complex<double>>(value), options);
-        } else {
-            throw nb::type_error("Tensor values must be Python bool, int, float or complex.");
-        }
-    });
-    return result;
+Tensor tensorFromNumpy(nb::object array) {
+    const nb::object numpyArrayType = nb::module_::import_("numpy").attr("ndarray");
+    if (!nb::isinstance(array, numpyArrayType))
+        throw nb::type_error("Tensor.from_numpy requires a NumPy ndarray.");
+
+    const NumpyStorageType storageType = numpyStorageType(array);
+    const ScalarType type = storageType.type;
+
+    const ReadOnlyPythonBuffer buffer(array);
+    const Py_buffer& view = buffer.view();
+    if (view.ndim < 0 || (view.ndim > 0 && (!view.shape || !view.strides)))
+        throw std::runtime_error("NumPy Tensor buffer geometry is invalid.");
+    if (view.itemsize <= 0 || static_cast<size_t>(view.itemsize) != storageType.itemSize)
+        throw std::runtime_error("NumPy Tensor buffer item size does not match its dtype.");
+    if (!std::in_range<ptrdiff_t>(storageType.itemSize))
+        throw std::runtime_error("NumPy Tensor item size exceeds ptrdiff_t.");
+    const ptrdiff_t signedItemSize = static_cast<ptrdiff_t>(storageType.itemSize);
+
+    std::vector<size_t> tensorDimensions;
+    std::vector<ptrdiff_t> tensorStrides;
+    tensorDimensions.reserve(static_cast<size_t>(view.ndim));
+    tensorStrides.reserve(static_cast<size_t>(view.ndim));
+    bool empty = false;
+    for (Py_ssize_t dimension = 0; dimension < view.ndim; ++dimension) {
+        if (view.shape[dimension] < 0) throw std::runtime_error("NumPy Tensor extent is negative.");
+        if (!std::in_range<ptrdiff_t>(view.strides[dimension]))
+            throw std::runtime_error("NumPy Tensor byte stride exceeds ptrdiff_t.");
+        const size_t extent = static_cast<size_t>(view.shape[dimension]);
+        const ptrdiff_t byteStride = static_cast<ptrdiff_t>(view.strides[dimension]);
+        if (byteStride % signedItemSize != 0)
+            throw std::runtime_error(
+                "NumPy Tensor byte strides must be exact multiples of item size.");
+        tensorDimensions.push_back(extent);
+        tensorStrides.push_back(byteStride / signedItemSize);
+        empty = empty || extent == 0;
+    }
+
+    const Layout bufferLayout(Shape(std::move(tensorDimensions)), std::move(tensorStrides), 0);
+    if (empty) {
+        return Tensor::copyEncodedBackingStorage(
+            type, bufferLayout,
+            std::span<const std::byte>(reinterpret_cast<const std::byte*>(view.buf), 0));
+    }
+    if (!view.buf) throw std::runtime_error("Nonempty NumPy Tensor has a null data pointer.");
+
+    // Offsets relative to the buffer pointer; lowest <= 0 <= highest for a nonempty buffer.
+    const auto bounds = bufferLayout.getElementBounds();
+    if (!bounds) throw std::runtime_error(bounds.error().message());
+    const auto [lowerOffset, upperOffset] = **bounds;
+    if (lowerOffset == std::numeric_limits<ptrdiff_t>::min())
+        throw std::runtime_error("NumPy Tensor base offset overflow.");
+    const ptrdiff_t normalizedOffset = -lowerOffset;
+    const auto normalizedUpper = detail::LayoutOffset::getOffsetAdd(upperOffset, normalizedOffset);
+    if (!normalizedUpper) throw std::runtime_error("NumPy Tensor addressed range overflow.");
+
+    const size_t prefixBytes =
+        checkedStorageBytes(static_cast<size_t>(normalizedOffset), storageType.itemSize);
+    const size_t normalizedUpperSize = static_cast<size_t>(*normalizedUpper);
+    if (normalizedUpperSize == std::numeric_limits<size_t>::max())
+        throw std::runtime_error("NumPy Tensor addressed range overflow.");
+    const size_t storageBytes = checkedStorageBytes(normalizedUpperSize + 1, storageType.itemSize);
+
+    const uintptr_t logicalAddress = reinterpret_cast<uintptr_t>(view.buf);
+    if (prefixBytes > logicalAddress)
+        throw std::runtime_error("NumPy Tensor base address underflow.");
+    const uintptr_t storageAddress = logicalAddress - prefixBytes;
+    if (storageBytes > std::numeric_limits<uintptr_t>::max() - storageAddress)
+        throw std::runtime_error("NumPy Tensor storage address overflow.");
+
+    return Tensor::copyEncodedBackingStorage(
+        type, Layout(bufferLayout.shape(), bufferLayout.strides(), normalizedOffset),
+        std::span<const std::byte>(reinterpret_cast<const std::byte*>(storageAddress),
+                                   storageBytes));
 }
+
+Tensor tensorFromStorage(ScalarType type, Layout layout, nb::bytes rawStorage) {
+    std::vector<std::byte> storage(rawStorage.size());
+    if (!storage.empty()) std::memcpy(storage.data(), rawStorage.c_str(), rawStorage.size());
+    return Tensor::takeOwnershipOfEncodedBackingStorage(type, std::move(layout),
+                                                        std::move(storage));
+}
+
 }  // namespace
 
 namespace roc::hostnumerics::python_bindings {
-nb::class_<Tensor> registerTensorBindings(nb::module_& module) {
-    nb::class_<Tensor> tensorClass(module, "Tensor");
-    tensorClass.def(nb::init<ScalarType, Shape>())
+Tensor scalarFromPython(nb::handle value) {
+    if (nb::isinstance<Tensor>(value)) {
+        Tensor tensor = nb::cast<Tensor>(value);
+        (void)tensor.item<std::complex<double>>();
+        return tensor.deepCopy();
+    }
+    nb::object array = nb::module_::import_("numpy").attr("asarray")(value);
+    Tensor tensor = tensorFromNumpy(std::move(array));
+    (void)tensor.item<std::complex<double>>();
+    return tensor;
+}
+
+Tensor tensorOperand(nb::handle value, ScalarType scalarType) {
+    if (nb::isinstance<Tensor>(value)) return nb::cast<Tensor>(value);
+    return scalarFromPython(value).copyConvertedTo(scalarType);
+}
+}  // namespace roc::hostnumerics::python_bindings
+
+namespace roc::hostnumerics::python_bindings {
+void registerTensorBindings(nb::module_& module) {
+    nb::class_<Tensor>(module, "Tensor")
+        .def(nb::init<ScalarType, Shape>())
         .def(nb::init<ScalarType, Layout>())
-        .def_static("from_values", &tensorFromValues, "type"_a, "shape"_a, "values"_a, "options"_a,
-                    "Convert a flat sequence of Python numbers in C order. Integer sources must "
-                    "fit int64 or uint64 and retain their precision before conversion.")
-        .def_static("from_storage", &tensorFromStorage, "type"_a, "layout"_a, "storage"_a,
-                    "Copy the complete C-contiguous encoded backing buffer, including padding.")
+        .def_static("from_numpy", &tensorFromNumpy, "array"_a)
+        .def_static(
+            "from_values",
+            [](ScalarType type, std::vector<size_t> shape, const std::vector<double>& values) {
+                return Tensor::copyValuesWithConversion(type, Shape(std::move(shape)),
+                                                        std::span<const double>(values));
+            })
+        .def_static(
+            "from_signed_values",
+            [](ScalarType type, std::vector<size_t> shape, const std::vector<int64_t>& values) {
+                return Tensor::copyValuesWithConversion(type, Shape(std::move(shape)),
+                                                        std::span<const int64_t>(values));
+            })
+        .def_static(
+            "from_unsigned_values",
+            [](ScalarType type, std::vector<size_t> shape, const std::vector<uint64_t>& values) {
+                return Tensor::copyValuesWithConversion(type, Shape(std::move(shape)),
+                                                        std::span<const uint64_t>(values));
+            })
+        .def_static("from_complex_values",
+                    [](ScalarType type, std::vector<size_t> shape,
+                       const std::vector<std::complex<double>>& values) {
+                        return Tensor::copyValuesWithConversion(
+                            type, Shape(std::move(shape)),
+                            std::span<const std::complex<double>>(values));
+                    })
+        .def_static("from_storage", &tensorFromStorage, "type"_a, "layout"_a, "storage"_a)
         .def_prop_ro("type", &Tensor::type)
         .def_prop_ro("shape", [](const Tensor& tensor) { return dimensions(tensor.shape()); })
         .def_prop_ro("strides", [](const Tensor& tensor) { return strides(tensor.layout()); })
@@ -264,7 +425,7 @@ nb::class_<Tensor> registerTensorBindings(nb::module_& module) {
                          return nb::bytes(reinterpret_cast<const char*>(storage.data()),
                                           storage.size());
                      })
-        .def_prop_ro("values", &tensorValues)
+        .def_prop_ro("values", [](const Tensor& tensor) { return tensorValues(tensor); })
         .def("item", &tensorItem)
         .def("__bool__",
              [](const Tensor& tensor) {
@@ -315,10 +476,45 @@ nb::class_<Tensor> registerTensorBindings(nb::module_& module) {
             },
             "axis"_a)
         .def("clone", [](const Tensor& tensor) { return tensor.deepCopy(); })
-        .def("to",
-             static_cast<Tensor (Tensor::*)(ScalarType, const ScalarConversionOptions&) const>(
-                 &Tensor::copyConvertedTo),
-             "type"_a, "options"_a);
-    return tensorClass;
+        .def("to", static_cast<Tensor (Tensor::*)(ScalarType) const>(&Tensor::copyConvertedTo),
+             "type"_a)
+        .def(
+            "__add__",
+            [](const Tensor& tensor, nb::handle value) {
+                return tensor + python_bindings::tensorOperand(value, tensor.type());
+            },
+            nb::is_operator())
+        .def(
+            "__radd__",
+            [](const Tensor& tensor, nb::handle value) {
+                return python_bindings::tensorOperand(value, tensor.type()) + tensor;
+            },
+            nb::is_operator())
+        .def(
+            "__sub__",
+            [](const Tensor& tensor, nb::handle value) {
+                return tensor - python_bindings::tensorOperand(value, tensor.type());
+            },
+            nb::is_operator())
+        .def(
+            "__rsub__",
+            [](const Tensor& tensor, nb::handle value) {
+                return python_bindings::tensorOperand(value, tensor.type()) - tensor;
+            },
+            nb::is_operator())
+        .def(
+            "__neg__", [](const Tensor& tensor) { return -tensor; }, nb::is_operator())
+        .def(
+            "__mul__",
+            [](const Tensor& tensor, nb::handle value) {
+                return tensor * python_bindings::tensorOperand(value, tensor.type());
+            },
+            nb::is_operator())
+        .def(
+            "__rmul__",
+            [](const Tensor& tensor, nb::handle value) {
+                return python_bindings::tensorOperand(value, tensor.type()) * tensor;
+            },
+            nb::is_operator());
 }
 }  // namespace roc::hostnumerics::python_bindings
