@@ -39,21 +39,13 @@ namespace TensileLite
             if(any == 0)
                 return false;
 
-            size_t nonzero = 0;
-            size_t first   = ints;
-            for(size_t i = 0; i < ints; i++)
-            {
-                if(v[i] != 0)
-                {
-                    if(nonzero == 0)
-                        first = i;
-                    nonzero++;
-                }
-            }
+            auto const  isNonzero = [](uint32_t word) { return word != 0; };
+            auto const* end       = v + ints;
+            auto const* first     = std::find_if(v, end, isNonzero);
 
             out.totalInts   = ints;
-            out.nonzeroInts = nonzero;
-            out.firstInt    = first;
+            out.nonzeroInts = std::count_if(first, end, isNonzero);
+            out.firstInt    = first - v;
 
             return true;
         }
