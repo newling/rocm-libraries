@@ -4530,8 +4530,6 @@ void testing_matmul_with_bias(const Arguments&                                  
                 extras.auxElem = realDataTypeSize(Taux);
                 extras.lde     = firstProblem.auxiliary->leadingDimension();
                 extras.strideE = firstProblem.auxiliary->batchStride();
-                if(extras.strideE == 0)
-                    extras.strideE = extras.lde * firstProblem.n;
             }
             if(arg.scaleA != hipblaslt_scaling_format::none)
                 put(X::ScaleA, dScaleA);
