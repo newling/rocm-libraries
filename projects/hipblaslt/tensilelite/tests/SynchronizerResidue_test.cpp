@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 using TensileLite::Client::scanSynchronizerResidue;
@@ -81,19 +82,17 @@ TEST(SynchronizerResidue, FindsResidueInTheLastInt)
     EXPECT_EQ(r.nonzeroInts, 1u);
 }
 
-// The clean verdict comes from a vectorized OR over the buffer: residue must be
-// found at every position, including the scalar tail and sizes that are not a
-// multiple of any vector width.
-TEST(SynchronizerResidue, FindsResidueAtEveryPositionOfOddSizes)
+// Sweep lengths on both sides of vector boundaries to exercise the scalar tail.
+TEST(SynchronizerResidue, FindsResidueAtEveryPositionInSmallBuffers)
 {
     for(size_t ints = 1; ints <= 67; ints++)
     {
         for(size_t pos = 0; pos < ints; pos++)
         {
+            SCOPED_TRACE(::testing::Message() << "ints " << ints << ", residue at " << pos);
             auto                buf = makeBuffer(ints, {{pos, 1}});
             SynchronizerResidue r;
-            ASSERT_TRUE(scanSynchronizerResidue(buf.data(), buf.size(), r))
-                << "ints " << ints << ", residue at " << pos;
+            ASSERT_TRUE(scanSynchronizerResidue(buf.data(), buf.size(), r));
             EXPECT_EQ(r.totalInts, ints);
             EXPECT_EQ(r.nonzeroInts, 1u);
             EXPECT_EQ(r.firstInt, pos);
