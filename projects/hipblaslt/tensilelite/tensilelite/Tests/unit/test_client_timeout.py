@@ -153,7 +153,7 @@ def test_timeout_fails_even_if_run_sh_exits_zero_before_the_kill(tmp_path, monke
         raise cw.subprocess.TimeoutExpired("run.sh", timeout)
 
     run, _, proc = _mockRunClient(tmp_path, monkeypatch, timesOut)
-    monkeypatch.setattr(cw.os, "killpg", lambda pgid, sig: None)
+    monkeypatch.setattr(cw, "_killClientProcessGroup", lambda process: None)
 
     assert run() != 0
     assert proc.returncode == 0
@@ -194,11 +194,10 @@ def test_interrupt_under_timeout_kills_the_client_group(tmp_path, monkeypatch):
         raise KeyboardInterrupt
 
     run, popen, proc = _mockRunClient(tmp_path, monkeypatch, interrupted)
-    killed = []
-    monkeypatch.setattr(cw.os, "killpg", lambda pgid, sig: killed.append((pgid, sig)))
+    kill = MagicMock()
+    monkeypatch.setattr(cw, "_killClientProcessGroup", kill)
 
     with pytest.raises(KeyboardInterrupt):
         run()
     assert popen.call_args.kwargs["start_new_session"] is True
-    assert killed == [(proc.pid, signal.SIGKILL)]
-    proc.wait.assert_called_once()
+    kill.assert_called_once_with(proc)
