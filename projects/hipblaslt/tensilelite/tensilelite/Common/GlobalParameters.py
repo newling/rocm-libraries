@@ -1095,23 +1095,19 @@ def assignGlobalParameters(config, isaInfoMap: Dict[IsaVersion, IsaInfo]):
         globalParameters[key] = config[key]
 
 
+def restoreClocks():
+    asmi = globalParameters["AMDSMIPath"]
+    if globalParameters["PinClocks"] and asmi:
+        cmd = [asmi, "reset", "-g", "0", "--clocks", "--fans"]
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            cmd = ["sudo", "-n"] + cmd
+        subprocess.call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def setupRestoreClocks():
     import atexit
 
-    def restoreClocks():
-        # Clocks will only be pinned if amd-smi is available, therefore
-        # we only need to restore if found.
-        if globalParameters["PinClocks"]:
-            asmi = globalParameters["AMDSMIPath"]
-            if asmi is not None:
-                # amd-smi set/reset require elevated privileges.
-                # Reset clocks/overdrive to default and return fans to
-                # automatic (driver) control.
-                cmd = [asmi, "reset", "-g", "0", "--clocks", "--fans"]
-                if hasattr(os, "geteuid") and os.geteuid() != 0:
-                    cmd = ["sudo", "-n"] + cmd
-                subprocess.call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
     atexit.register(restoreClocks)
+
 
 setupRestoreClocks()

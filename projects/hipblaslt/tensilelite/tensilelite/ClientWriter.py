@@ -43,7 +43,7 @@ from .Common import ensurePath, print1, printExit, printWarning, ClientExecution
                            LIBRARY_LOGIC_DIR, LIBRARY_CLIENT_DIR
 from .Common.Architectures import (ARCH_CAP_OVERRIDES, archNamesByIsa, baseArchName,
                                    capOverrideKeyOf, isaToGfx)
-from .Common.GlobalParameters import globalParameters, preserveGlobalParameters
+from .Common.GlobalParameters import globalParameters, preserveGlobalParameters, restoreClocks
 from .Common.TimingInstrumentation import record_timing, timing_context
 from .create_library import copyStaticFiles, libraryDir, main as createLibrary
 from .ParallelExecution import detectAvailableGpus, runClientParallel
@@ -366,15 +366,19 @@ def runClient(libraryLogicPath, forBenchmark, enableTileSelection, cxxCompiler: 
         timedOut = False
         try:
           process.communicate(timeout=clientTimeout)
-        except subprocess.TimeoutExpired:
-          timedOut = True
-          printWarning(f"Client did not finish within ClientTimeout={clientTimeout} s; killing it")
-          _killClientProcessGroup(process)
-        except BaseException:
+        except BaseException as error:
+          if clientTimeout is None:
+            raise
+          timedOut = isinstance(error, subprocess.TimeoutExpired)
+          if timedOut:
+            printWarning(f"Client did not finish within ClientTimeout={clientTimeout} s; killing it")
           # In its own session the client no longer sees a terminal Ctrl-C.
-          if clientTimeout is not None:
-            _killClientProcessGroup(process)
-          raise
+          _killClientProcessGroup(process)
+          if forBenchmark and os.name == "posix":
+            # The killed script cannot run its clock and fan reset.
+            restoreClocks()
+          if not timedOut:
+            raise
         if timingEnabled and forBenchmark:
           print(f"TIMING_TS:py_communicate_end:{time.time_ns()}", file=sys.stderr, flush=True)
 

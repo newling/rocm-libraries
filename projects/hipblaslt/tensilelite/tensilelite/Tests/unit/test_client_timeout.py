@@ -173,6 +173,26 @@ def test_windows_kill_takes_the_whole_process_tree(monkeypatch):
     proc.wait.assert_called_once()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="the POSIX benchmark script pins the clocks")
+def test_killed_benchmark_resets_clocks_before_unlocking(tmp_path, monkeypatch):
+    lockPath = str(tmp_path / "client.lock")
+    _setParameters(monkeypatch, timeout=1, lockPath=lockPath)
+    monkeypatch.setitem(cw.globalParameters, "PinClocks", True)
+    monkeypatch.setitem(cw.globalParameters, "AMDSMIPath", "amd-smi")
+    run, _, _ = _mockRunClient(tmp_path, monkeypatch, cw.subprocess.TimeoutExpired("run.sh", 1))
+    monkeypatch.setattr(cw, "_killClientProcessGroup", lambda process: None)
+    resets = []
+
+    def recordReset(command, **kwargs):
+        with pytest.raises(filelock.Timeout):
+            filelock.FileLock(lockPath).acquire(timeout=0)
+        resets.append(command)
+
+    monkeypatch.setattr(cw.subprocess, "call", recordReset)
+    assert run() != 0
+    assert [cmd[-5:] for cmd in resets] == [["reset", "-g", "0", "--clocks", "--fans"]]
+
+
 def test_failed_taskkill_does_not_wait_for_a_live_wrapper(monkeypatch):
     result = cw.subprocess.CompletedProcess(["taskkill"], 5)
     monkeypatch.setattr(cw.subprocess, "run", lambda *args, **kwargs: result)
