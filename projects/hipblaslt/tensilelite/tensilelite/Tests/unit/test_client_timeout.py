@@ -14,6 +14,7 @@ import signal
 import sys
 import textwrap
 import time
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import filelock
@@ -43,6 +44,54 @@ def _setParameters(monkeypatch, timeout, lockPath=None):
                        "TimingInstrumentation": False, "MXScaleFormat": "",
                        "ClientExecutionLockPath": lockPath, "ClientTimeout": timeout}.items():
         monkeypatch.setitem(cw.globalParameters, key, value)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="uses signals and /proc")
+def test_worker_deadline_stops_the_client_before_reusing_the_gpu(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "common"))
+    from test_config import _call_helper_in_subprocess
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    (tmp_path / "interrupt_phase.py").write_text(textwrap.dedent("""
+        from pathlib import Path
+        import tensilelite.ClientWriter as cw
+
+        def run(client, output, lock, args):
+            cw.globalParameters.update(PrebuiltClient=client, ClientTimeout=10, ClientExecutionLockPath=lock)
+            cw.runClient(None, True, False, "c++", "cc", Path(output), configPaths=["one.ini"])
+    """))
+    pidFile = tmp_path / "pid"
+    lock = tmp_path / "client.lock"
+    client = tmp_path / "client"
+    client.write_text(f"#!{sys.executable}\n" + textwrap.dedent(f"""
+        import os, signal, time
+        from pathlib import Path
+        Path({str(pidFile)!r}).write_text(str(os.getpid()))
+        os.kill({os.getpid()}, signal.SIGUSR1)
+        time.sleep(15)
+    """))
+    client.chmod(0o755)
+
+    def interrupt(signum, frame):
+        raise TimeoutError("worker deadline")
+
+    previous = signal.signal(signal.SIGUSR1, interrupt)
+    try:
+        with pytest.raises(TimeoutError, match="worker deadline"):
+            _call_helper_in_subprocess("interrupt_phase", "run", str(client), str(tmp_path), str(lock), [])
+        pid = int(pidFile.read_text())
+        with filelock.FileLock(lock, timeout=0):
+            deadline = time.monotonic() + 1
+            while _running(pid) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert not _running(pid), "the GPU lock is available while its previous client is still running"
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+        if pidFile.exists():
+            try:
+                os.kill(int(pidFile.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc"), reason="reads process state from /proc")

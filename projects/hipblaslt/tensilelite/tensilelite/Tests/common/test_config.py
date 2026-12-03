@@ -54,13 +54,13 @@ here.
 import contextlib
 import os
 import shutil
-import subprocess
 import sys
 
 import py
 import pytest
 
 from artifact_helpers import artifact_name_for_config
+from python_subprocess import run_python_phase
 
 _COMMON_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -85,11 +85,7 @@ def _call_helper_in_subprocess(
         f"{func}(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:])"
     )
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
-    subprocess.run(
-        [sys.executable, "-c", script, config, output_dir, artifact_dir, *tensile_args],
-        check=True,
-        env=env,
-    )
+    run_python_phase(script, [config, output_dir, artifact_dir, *tensile_args], env=env).check_returncode()
 
 
 def test_config(tensile_args: list[str], config: str, tmpdir: py.path.local, pytestconfig: pytest.Config) -> None:

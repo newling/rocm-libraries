@@ -57,6 +57,7 @@ import yaml
 from tensilelite import run
 
 from artifact_helpers import artifact_name_for_config, artifact_timing, extract_artifact
+from python_subprocess import run_python_phase
 
 
 def _require_verification(log, verify_reuse: bool, verify_upload: bool) -> None:
@@ -75,9 +76,8 @@ def _require_verification(log, verify_reuse: bool, verify_upload: bool) -> None:
 
 
 def _run_client_process(args: list[str], env: dict[str, str], log) -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", "import sys; from tensilelite.run import main; main(sys.argv[1:])",
-         *args], env=env, stdout=log, stderr=subprocess.STDOUT)
+    result = run_python_phase("import sys; from tensilelite.run import main; main(sys.argv[1:])",
+                              args, env=env, stdout=log, stderr=subprocess.STDOUT)
     assert result.returncode == 0, f"Numerical run failed: {log.name}"
 
 
