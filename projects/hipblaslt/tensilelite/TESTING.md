@@ -272,7 +272,7 @@ architectures whose logic the change touched, whether or not a pull-request buil
 the whole corpus when a validator, the code it decides with, or `known_bugs.yaml` changed, or on a
 manual run. It also runs daily on `develop` over the whole corpus, which catches a change further
 down `--check-all`'s imports than the trigger list goes within a day rather than before merge
-([ROCM-33914](https://amd.atlassian.net/browse/ROCM-33914)). (The whole corpus
+([ROCM-33914](https://amd-hub.atlassian.net/browse/ROCM-33914)). (The whole corpus
 takes about half an hour on the lane's four-core runner, which is why it is not the default.) It is CPU-only, on a
 GitHub-hosted runner, and rolls up to the required `Component CI Summary`, so a failure blocks the
 merge ([ROCM-33834](https://amd-hub.atlassian.net/browse/ROCM-33834)).
