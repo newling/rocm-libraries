@@ -371,7 +371,7 @@ def runClient(libraryLogicPath, forBenchmark, enableTileSelection, cxxCompiler: 
             raise
           timedOut = isinstance(error, subprocess.TimeoutExpired)
           if timedOut:
-            printWarning(f"Client did not finish within ClientTimeout={clientTimeout} s; killing it")
+            printWarning(f"Client script {runScriptName} exceeded ClientTimeout={clientTimeout} s")
           # In its own session the client no longer sees a terminal Ctrl-C.
           _killClientProcessGroup(process)
           if forBenchmark and os.name == "posix":

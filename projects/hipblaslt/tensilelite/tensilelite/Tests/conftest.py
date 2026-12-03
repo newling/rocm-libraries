@@ -62,7 +62,7 @@ def pytest_addoption(parser):
     parser.addoption("--builddir", "--client-dir")
     parser.addoption("--timing-file", default=None)
     parser.addoption("--client-timeout", type=int, default=0,
-        help="Seconds one client run may take before it is killed and its test fails "
+        help="Seconds for one single-GPU run script to finish all its client invocations "
              "(Tensile's ClientTimeout). 0, the default, means no limit.")
     parser.addoption("--gpu-targets", default=None,
         help="Semicolon-separated GPU targets (e.g. gfx942). "
