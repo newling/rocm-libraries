@@ -281,8 +281,11 @@ def _killClientProcessGroup(process):
   On POSIX, ``process`` must have been started as a session leader.
   """
   if os.name == "nt":
-    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    result = subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                            stdout=subprocess.DEVNULL)
+    if result.returncode and process.poll() is None:
+      # Waiting for a still-running wrapper would hold the GPU lock indefinitely.
+      result.check_returncode()
   else:
     try:
       os.killpg(process.pid, signal.SIGKILL)
