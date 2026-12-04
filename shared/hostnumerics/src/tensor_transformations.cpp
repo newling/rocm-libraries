@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <complex>
 #include <cstring>
 #include <limits>
 #include <roc/hostnumerics/tensor.hpp>
+#include <stdexcept>
 #include <type_traits>
 #include <vector>
 
@@ -39,6 +41,40 @@ const std::array<float, size_t{1} << 16>& float16DecodeTable() {
 using CopyConvertedRangeFunction = void (*)(std::span<const std::byte>, ptrdiff_t, ptrdiff_t,
                                             std::span<std::byte>, ptrdiff_t, ptrdiff_t, size_t,
                                             const ScalarConversionOptions&);
+
+void requireFloat32Range(double value) {
+    if (std::isfinite(value) && std::abs(value) > std::numeric_limits<float>::max())
+        throw std::runtime_error("Finite value exceeds the Float32 range.");
+}
+
+template <typename Tag, NativeScalar Source>
+detail::ScalarCode<Tag> encodeConvertedScalarCode(Source value,
+                                                  const ScalarConversionOptions& options) {
+    constexpr ScalarCategory category = scalarTypeInfo(Tag::type).category;
+    if constexpr (detail::isComplexScalar<Source> && category != ScalarCategory::Complex) {
+        if (value.imag() != 0)
+            throw std::runtime_error(
+                "Conversion to a non-complex type requires a zero imaginary part.");
+        return encodeConvertedScalarCode<Tag>(value.real(), options);
+    } else if constexpr (category == ScalarCategory::SignedInteger ||
+                         category == ScalarCategory::UnsignedInteger) {
+        return static_cast<detail::ScalarCode<Tag>>(detail::convertToIntegerBits<true>(
+            value, Tag::storageBits, category == ScalarCategory::SignedInteger,
+            options.integerRounding, options.integerOverflow));
+    } else {
+        if constexpr (Tag::type == ScalarType::Float32 && std::is_same_v<Source, double>)
+            requireFloat32Range(value);
+        if constexpr (Tag::type == ScalarType::ComplexFloat32 &&
+                      std::is_same_v<Source, std::complex<double>>) {
+            requireFloat32Range(value.real());
+            requireFloat32Range(value.imag());
+        }
+        if constexpr (Tag::type == ScalarType::E4M3 || Tag::type == ScalarType::E5M3 ||
+                      Tag::type == ScalarType::E8M0)
+            detail::requireEncodableValue(Tag::type, value);
+        return detail::encodeScalarCode<Tag>(value, options);
+    }
+}
 
 template <typename SourceTag, typename DestinationTag, bool UseFloat16Lookup>
 void copyConvertedRange(std::span<const std::byte> sourceStorage, ptrdiff_t sourceOffset,
@@ -108,15 +144,16 @@ void copyConvertedRange(std::span<const std::byte> sourceStorage, ptrdiff_t sour
                     sourceStorage, sourceOffset, options);
             }
 
+            const auto encoded = encodeConvertedScalarCode<DestinationTag>(value, options);
             if constexpr (!std::is_void_v<typename DestinationTag::Storage>) {
-                const auto encoded =
-                    detail::encodeCheckedScalarCode<DestinationTag>(value, options);
                 std::memcpy(destinationStorage.data() +
                                 static_cast<size_t>(destinationOffset) * sizeof(encoded),
                             &encoded, sizeof(encoded));
             } else {
-                detail::preparedEncodeScalarKnown<DestinationTag>(
-                    destinationStorage, destinationOffset, value, options);
+                detail::writePackedCode(
+                    destinationStorage,
+                    detail::preparedBitOffset(DestinationTag::type, destinationOffset),
+                    DestinationTag::storageBits, encoded);
             }
             if (index + 1 < count) {
                 sourceOffset += sourceStride;
@@ -181,7 +218,7 @@ detail::TensorConversion::TensorConversion(const Tensor& source, Tensor destinat
     if (m_destination.layout() != m_source.layout() &&
         !detail::hasProvablyDistinctElementOffsets(m_destination.layout()))
         throw std::runtime_error(
-            "Tensor conversion requires non-overlapping destination elements when relayouting.");
+            "Tensor conversion cannot prove that the destination offsets are distinct.");
     if (detail::byteRangesOverlap(m_source.rawEncodedBackingStorage(),
                                   m_destination.rawEncodedBackingStorage()))
         throw std::runtime_error("Tensor conversion source and destination storage overlap.");
@@ -423,7 +460,7 @@ Tensor Tensor::copyConvertedTo(ScalarType destinationType, Layout destinationLay
     if (destinationLayout != layout() &&
         !detail::hasProvablyDistinctElementOffsets(destinationLayout))
         throw std::runtime_error(
-            "Tensor conversion requires non-overlapping destination elements when relayouting.");
+            "Tensor conversion cannot prove that the destination offsets are distinct.");
 
     const bool fullyWritesBackingStorage =
         !scalarTypeInfo(destinationType).isPacked() && destinationLayout.offset() == 0 &&

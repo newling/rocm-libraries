@@ -1,6 +1,11 @@
 // Copyright Advanced Micro Devices, Inc., or its affiliates.
 // SPDX-License-Identifier: MIT
 
+#include <complex>
+#include <cstdint>
+#include <limits>
+#include <stdexcept>
+
 #include "_tensor_core_test_support.hpp"
 #include "test_support.hpp"
 
@@ -194,5 +199,45 @@ void testTensorConversions() {
     float8.storeFrom({0}, 1.25f, truncateAndWrap);
     ASSERT_NEAR(float8.loadAs<float>({0}, truncateAndWrap), 1.25f, 0.0f)
         << "Float8 codec mismatch.";
+}
+
+TEST(TensorCore, ConversionChecksIntegerValueDomain) {
+    using namespace roc::hostnumerics;
+    const ScalarConversionOptions saturate{IntegerRounding::TowardZero, IntegerOverflow::Saturate};
+    const ScalarConversionOptions identity{IntegerRounding::NearestEven, IntegerOverflow::Identity};
+    const Tensor nan(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_THROW(nan.copyConvertedTo(ScalarType::Int32, saturate), std::runtime_error);
+    EXPECT_THROW(nan.copyConvertedTo(ScalarType::Int4, saturate), std::runtime_error);
+
+    const Tensor infinity(std::numeric_limits<double>::infinity());
+    EXPECT_THROW(infinity.copyConvertedTo(ScalarType::Int32, truncateAndWrap), std::runtime_error);
+    EXPECT_EQ(infinity.copyConvertedTo(ScalarType::Int32, saturate).item<int32_t>(saturate),
+              std::numeric_limits<int32_t>::max());
+
+    // NearestEven rounds 7.5 out of range and 7.25 into range for signed Int4.
+    EXPECT_THROW(Tensor(7.5).copyConvertedTo(ScalarType::Int4, identity), std::runtime_error);
+    EXPECT_EQ(Tensor(7.25).copyConvertedTo(ScalarType::Int4, identity).item<int>(identity), 7);
+    EXPECT_THROW(Tensor(int32_t{-1}).copyConvertedTo(ScalarType::UInt8, identity),
+                 std::runtime_error);
+}
+
+TEST(TensorCore, ConversionChecksComplexAndFloat32Values) {
+    using namespace roc::hostnumerics;
+    const Tensor complex(std::complex<double>{2.0, -3.0});
+    EXPECT_THROW(complex.copyConvertedTo(ScalarType::Float32, truncateAndWrap), std::runtime_error);
+    EXPECT_EQ(complex.copyConvertedTo(ScalarType::ComplexFloat32, truncateAndWrap)
+                  .item<std::complex<float>>(truncateAndWrap),
+              (std::complex<float>{2.0f, -3.0f}));
+    EXPECT_EQ(Tensor(std::complex<double>{2.0, -0.0})
+                  .copyConvertedTo(ScalarType::Float32, truncateAndWrap)
+                  .item<float>(truncateAndWrap),
+              2.0f);
+
+    const double tooLarge = std::numeric_limits<double>::max();
+    EXPECT_THROW(Tensor(tooLarge).copyConvertedTo(ScalarType::Float32, truncateAndWrap),
+                 std::runtime_error);
+    EXPECT_THROW(Tensor(std::complex<double>{2.0, tooLarge})
+                     .copyConvertedTo(ScalarType::ComplexFloat32, truncateAndWrap),
+                 std::runtime_error);
 }
 }  // namespace tensor_core_test
