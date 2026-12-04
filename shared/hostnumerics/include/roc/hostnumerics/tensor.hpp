@@ -3,9 +3,12 @@
 
 #pragma once
 
+#include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <roc/hostnumerics/layout.hpp>
 #include <roc/hostnumerics/permutation.hpp>
@@ -60,6 +63,41 @@ ScalarCode<Tag> encodeCheckedScalarCode(Source value, const ScalarConversionOpti
                   Tag::type == ScalarType::E8M0)
         requireEncodableValue(Tag::type, value);
     return encodeScalarCode<Tag>(value, options);
+}
+
+inline void requireFloat32Range(double value) {
+    if (std::isfinite(value) && std::abs(value) > std::numeric_limits<float>::max())
+        throw std::runtime_error("Finite value exceeds the Float32 range.");
+}
+
+template <typename Tag, NativeScalar Source>
+ScalarCode<Tag> encodeTensorScalarCode(Source value, const ScalarConversionOptions& options) {
+    constexpr ScalarCategory category = scalarTypeInfo(Tag::type).category;
+    if constexpr (isComplexScalar<Source> && category != ScalarCategory::Complex) {
+        if (value.imag() != 0)
+            throw std::runtime_error(
+                "Conversion to a non-complex type requires a zero imaginary part.");
+        return encodeTensorScalarCode<Tag>(value.real(), options);
+    } else if constexpr (category == ScalarCategory::SignedInteger ||
+                         category == ScalarCategory::UnsignedInteger) {
+        return static_cast<ScalarCode<Tag>>(convertToIntegerBits<true>(
+            value, Tag::storageBits, category == ScalarCategory::SignedInteger,
+            options.integerRounding, options.integerOverflow));
+    } else {
+        if constexpr (Tag::type == ScalarType::Float32 && std::is_same_v<Source, double>)
+            requireFloat32Range(value);
+        if constexpr (Tag::type == ScalarType::ComplexFloat32 &&
+                      std::is_same_v<Source, std::complex<double>>) {
+            requireFloat32Range(value.real());
+            requireFloat32Range(value.imag());
+        }
+        if constexpr (Tag::type == ScalarType::E4M3 || Tag::type == ScalarType::E5M3 ||
+                      Tag::type == ScalarType::E8M0) {
+            if (value < Source{0})
+                throw std::runtime_error("Unsigned scale formats cannot encode negative values.");
+        }
+        return encodeScalarCode<Tag>(value, options);
+    }
 }
 
 // Checked storage geometry shared by throwing factories and product translators.
@@ -139,8 +177,7 @@ class Tensor {
         requires NativeScalar<Source>
     static Tensor scalar(ScalarType type, Source value, const ScalarConversionOptions& options) {
         Tensor result(type, Shape{});
-        detail::requireEncodableValue(type, value);
-        encodeScalar(type, result.rawEncodedBackingStorage(), 0, value, options);
+        result.storeFrom({}, value, options);
         return result;
     }
 
@@ -161,17 +198,24 @@ class Tensor {
                                                      std::shared_ptr<void> lifetimeAnchor,
                                                      std::span<std::byte> storage);
 
+    // Converts values in last-dimension-fastest order, with the same value
+    // requirements as copyConvertedTo().
     template <typename Source>
     static Tensor copyValuesWithConversion(ScalarType type, Shape shape,
                                            std::span<const Source> values,
                                            const ScalarConversionOptions& options) {
         if (values.size() != shape.elementCount())
             throw std::runtime_error("Tensor value count does not match shape.");
-        Tensor result(type, shape);
-        for (size_t index = 0; index < values.size(); ++index) {
-            detail::requireEncodableValue(type, values[index]);
-            encodeScalar(type, result.rawEncodedBackingStorage(), index, values[index], options);
-        }
+        Tensor result(type, std::move(shape));
+        const auto storage = result.rawEncodedBackingStorage();
+        visitScalarType(type, [&]<typename Tag>() {
+            uint64_t bitOffset = 0;
+            for (Source value : values) {
+                detail::writeScalarCode<Tag>(storage, bitOffset,
+                                             detail::encodeTensorScalarCode<Tag>(value, options));
+                bitOffset += Tag::storageBits;
+            }
+        });
         return result;
     }
 
@@ -226,8 +270,7 @@ class Tensor {
         return m_layout.shape().elementCount();
     }
 
-    // Element reads and writes convert with the caller's options, as decodeScalar and
-    // encodeScalar do.
+    // Element reads use the caller's options and decodeScalar's value requirements.
     template <typename Target>
     Target item(const ScalarConversionOptions& options) const {
         if (shape().rank() != 0)
@@ -253,12 +296,16 @@ class Tensor {
         return loadAs<Target>(std::span<const size_t>(indices.begin(), indices.size()), options);
     }
 
+    // Element writes enforce the destination value requirements of copyConvertedTo().
     template <typename Source>
     void storeFrom(std::span<const size_t> indices, Source value,
                    const ScalarConversionOptions& options) const {
-        detail::requireEncodableValue(m_type, value);
-        encodeScalar(m_type, rawEncodedBackingStorage(),
-                     static_cast<size_t>(checkedElementOffset(indices)), value, options);
+        const size_t offset = static_cast<size_t>(checkedElementOffset(indices));
+        visitScalarType(type(), [&]<typename Tag>() {
+            detail::writeScalarCode<Tag>(rawEncodedBackingStorage(),
+                                         static_cast<uint64_t>(offset) * Tag::storageBits,
+                                         detail::encodeTensorScalarCode<Tag>(value, options));
+        });
     }
 
     template <typename Source>
