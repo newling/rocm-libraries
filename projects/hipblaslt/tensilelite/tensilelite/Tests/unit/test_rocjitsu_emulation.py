@@ -376,6 +376,22 @@ def test_emulation_setup_keeps_overrides(tmp_path, rocm):
 
 
 @linux_only
+def test_memory_caps_a_requested_worker_count(tmp_path, rocm):
+    env = {"ROCM_PATH": str(rocm), "AMDGPU_TARGETS": "gfx1250", "PYTEST_NUM_WORKERS": "16"}
+    _, run_env = launcher.emulation_setup(env, 128, tmp_path, 64 * 2**30)
+    # 64 GiB holds 6 workers; the 128 cores are shared among those 6.
+    assert (run_env["PYTEST_NUM_WORKERS"], run_env["OMP_NUM_THREADS"]) == ("6", "21")
+
+
+@linux_only
+@pytest.mark.parametrize("value", ["0", "-2", "many"])
+def test_emulation_setup_rejects_invalid_worker_count(tmp_path, rocm, value):
+    env = {"ROCM_PATH": str(rocm), "AMDGPU_TARGETS": "gfx1250", "PYTEST_NUM_WORKERS": value}
+    with pytest.raises(SystemExit, match="PYTEST_NUM_WORKERS"):
+        launcher.emulation_setup(env, 96, tmp_path)
+
+
+@linux_only
 def test_emulation_setup_requires_rocjitsu(tmp_path, rocm):
     (rocm / "bin" / "rocjitsu").unlink()
     with pytest.raises(SystemExit, match="rocjitsu"):

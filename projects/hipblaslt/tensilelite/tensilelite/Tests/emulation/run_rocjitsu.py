@@ -122,13 +122,29 @@ def cgroup_limits(root=Path("/sys/fs/cgroup")):
     return cpus, memory
 
 
-def split_cpus(cores, memory=None):
-    """(xdist workers, emulator threads per worker) for these CPUs and memory."""
-    workers = min(MAX_WORKERS, cores // THREADS_PER_WORKER)
+def split_cpus(cores, memory=None, requested=None):
+    """(xdist workers, emulator threads per worker) for these CPUs and memory.
+
+    A requested worker count replaces the default one; memory still caps it.
+    """
+    workers = requested or min(MAX_WORKERS, cores // THREADS_PER_WORKER)
     if memory:
         workers = min(workers, memory // MEMORY_PER_WORKER)
     workers = max(1, workers)
     return workers, max(1, cores // workers)
+
+
+def requested_workers(env):
+    value = env.get("PYTEST_NUM_WORKERS")
+    if not value:
+        return None
+    try:
+        workers = int(value)
+    except ValueError:
+        workers = 0
+    if workers < 1:
+        raise SystemExit(f"PYTEST_NUM_WORKERS must be a positive integer, not {value!r}")
+    return workers
 
 
 def write_config(source, destination, budget):
@@ -164,12 +180,12 @@ def emulation_setup(env, cores, report_dir, memory=None):
         if not required.exists():
             raise SystemExit(f"missing from the ROCm install: {required}")
 
-    workers, budget = split_cpus(cores, memory)
-    if env.get("PYTEST_NUM_WORKERS"):
-        # A job that fixes the worker count gets the cores shared among that many workers,
-        # e.g. 96 cores and 32 workers -> 3 emulator threads each, not the default split's 6.
-        workers = int(env["PYTEST_NUM_WORKERS"])
-        budget = max(1, cores // workers)
+    # A job that fixes the worker count gets the cores shared among that many workers,
+    # e.g. 96 cores and 32 workers -> 3 emulator threads each, not the default split's 6.
+    requested = requested_workers(env)
+    workers, budget = split_cpus(cores, memory, requested)
+    if requested and workers < requested:
+        print(f"rocjitsu: memory holds {workers} of the {requested} requested workers", flush=True)
     report_dir.mkdir(parents=True, exist_ok=True)
     run_config = report_dir / "rocjitsu-config.json"
     compute_units = write_config(config, run_config, budget)
