@@ -1874,9 +1874,9 @@ hipblasStatus_t hipblasLtEmulationDescSetAttribute(hipblasLtEmulationDesc_t     
  *  \retval HIPBLAS_STATUS_SUCCESS       the value was written to \p buf, or, for
  *                                       \p sizeInBytes 0, its size to \p sizeWritten.
  *  \retval HIPBLAS_STATUS_INVALID_VALUE \p desc is null, \p attr is unrecognized,
- *                                       \p sizeInBytes is non-zero and insufficient or
- *                                       \p buf is NULL, or \p sizeInBytes is 0 and
- *                                       \p sizeWritten is NULL.
+ *                                       \p sizeInBytes is non-zero and either \p buf is NULL
+ *                                       or the buffer is too small, or \p sizeInBytes is 0
+ *                                       and \p sizeWritten is NULL.
  */
 HIPBLASLT_EXPORT
 hipblasStatus_t hipblasLtEmulationDescGetAttribute(hipblasLtEmulationDesc_t          desc,

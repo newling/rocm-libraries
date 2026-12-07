@@ -203,7 +203,12 @@ functions:
 * ``hipblasLtEmulationDescGetAttribute(hipblasLtEmulationDesc_t desc, hipblasLtEmulationDescAttributes_t attr, void* buf, size_t sizeInBytes, size_t* sizeWritten)``
 * ``hipblasLtEmulationDescDestroy(hipblasLtEmulationDesc_t desc)``
 
-All attributes are of type ``int32_t``:
+To learn the buffer size for an attribute, call
+``hipblasLtEmulationDescGetAttribute`` with ``buf = NULL``, ``sizeInBytes = 0``,
+and a pointer to a ``size_t`` for ``sizeWritten``. Call again with a buffer of
+the reported size to read the value.
+
+The attributes in this table each use a four-byte value:
 
 .. list-table::
    :header-rows: 1
