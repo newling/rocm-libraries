@@ -134,17 +134,17 @@ namespace
         {
             SCOPED_TRACE(c.name);
 
-            // A non-NULL buf comes first, so a getter that writes to it fails here rather than
-            // crashing on the NULL buf below.
-            // Aligned because the getters store through typed pointers.
-            alignas(std::max_align_t) std::array<uint8_t, 16> buf;
-            buf.fill(0xA5);
-            const auto untouched   = buf;
+            // Exercise the byte-buffer interface with a destination one byte past an
+            // aligned address. Check for an unexpected write before trying a null buffer.
+            alignas(std::max_align_t) std::array<uint8_t, 17> storage;
+            storage.fill(0xA5);
+            auto*      buf         = storage.data() + 1;
+            const auto untouched   = storage;
             size_t     sizeWritten = 0;
-            EXPECT_EQ(get(c.attr, buf.data(), 0, &sizeWritten), HIPBLAS_STATUS_SUCCESS);
+            EXPECT_EQ(get(c.attr, buf, 0, &sizeWritten), HIPBLAS_STATUS_SUCCESS);
             EXPECT_EQ(sizeWritten, c.size);
-            EXPECT_EQ(buf, untouched);
-            if(buf != untouched)
+            EXPECT_EQ(storage, untouched);
+            if(storage != untouched)
                 continue;
 
             sizeWritten = 0;
@@ -155,7 +155,7 @@ namespace
 
             // A buffer of the reported size reads the value.
             sizeWritten = 0;
-            EXPECT_EQ(get(c.attr, buf.data(), c.size, &sizeWritten), HIPBLAS_STATUS_SUCCESS);
+            EXPECT_EQ(get(c.attr, buf, c.size, &sizeWritten), HIPBLAS_STATUS_SUCCESS);
             EXPECT_EQ(sizeWritten, c.size);
         }
     }

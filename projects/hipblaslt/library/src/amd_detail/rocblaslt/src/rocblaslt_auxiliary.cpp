@@ -1785,6 +1785,13 @@ rocblaslt_status rocblaslt_matrix_layout_get_attribute(rocblaslt_matrix_layout  
                 log_error(__func__, "invalid attribute", attr);
                 return rocblaslt_status_invalid_value;
             }
+            void* loggedValue = nullptr;
+            if(sizeInBytes != 0)
+            {
+                int32_t firstWord;
+                memcpy(&firstWord, buf, sizeof(firstWord));
+                loggedValue = reinterpret_cast<void*>(static_cast<intptr_t>(firstWord));
+            }
             log_api(__func__,
                     "matLayout",
                     matLayout,
@@ -1795,7 +1802,7 @@ rocblaslt_status rocblaslt_matrix_layout_get_attribute(rocblaslt_matrix_layout  
                     "sizeInBytes",
                     sizeInBytes,
                     "bufData[out]",
-                    sizeInBytes == 0 ? nullptr : (void*)(intptr_t)(*(int32_t*)buf));
+                    loggedValue);
         }
         catch(const rocblaslt_status& status)
         {
@@ -3236,7 +3243,7 @@ rocblaslt_status
             }
             if(sizeWritten)
                 *sizeWritten = sizeof(uint32_t);
-            *(uint32_t*)data = pref->search_mode;
+            memcpy(data, &pref->search_mode, sizeof(uint32_t));
             log_api(__func__,
                     "matmulPref",
                     pref,
@@ -3262,7 +3269,7 @@ rocblaslt_status
             }
             if(sizeWritten)
                 *sizeWritten = sizeof(uint64_t);
-            *(uint64_t*)data = pref->max_workspace_bytes;
+            memcpy(data, &pref->max_workspace_bytes, sizeof(uint64_t));
             log_api(__func__,
                     "matmulPref",
                     pref,
@@ -3288,7 +3295,7 @@ rocblaslt_status
             }
             if(sizeWritten)
                 *sizeWritten = sizeof(int32_t);
-            *(int32_t*)data = pref->sm_count_target;
+            memcpy(data, &pref->sm_count_target, sizeof(int32_t));
             log_api(__func__,
                     "matmulPref",
                     pref,
