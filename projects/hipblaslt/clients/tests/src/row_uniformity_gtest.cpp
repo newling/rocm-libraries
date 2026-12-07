@@ -592,7 +592,7 @@ namespace
 
             if(m_problem.useBias
                && hipMalloc(&m_deviceBias,
-                            static_cast<size_t>(m) * elementSizeOf(m_problem.biasType))
+                            static_cast<size_t>(m) * encodedElementBytes(m_problem.biasType))
                       != hipSuccess)
             {
                 skipReason = "hipMalloc failed for bias vector of length " + std::to_string(m);
@@ -660,8 +660,13 @@ namespace
             {
                 // Constant bias across rows: identical A rows + identical bias
                 // keeps the row-uniformity assertion meaningful.
-                std::vector<float>         bias(static_cast<size_t>(m), 0.125f);
-                const std::vector<uint8_t> biasBytes = encodeOperand(bias, m_problem.biasType);
+                using namespace roc::hostnumerics;
+                const auto recipe = GenerationRecipe::realOnly(
+                    GenerationRecipe::constant({.value = 0.125}), 0, LastDimensionFastest{});
+                const auto bias      = generate(hostnumericsOperandType(m_problem.biasType),
+                                           Shape{static_cast<size_t>(m)},
+                                           recipe);
+                const auto biasBytes = bias.rawEncodedBackingStorage();
                 if(hipMemcpy(
                        m_deviceBias, biasBytes.data(), biasBytes.size(), hipMemcpyHostToDevice)
                    != hipSuccess)
@@ -1203,6 +1208,7 @@ namespace
         void*                     m_deviceB         = nullptr;
         void*                     m_deviceD         = nullptr;
         void*                     m_deviceBias      = nullptr;
+        void*                     m_deviceScales    = nullptr;
         void*                     m_deviceScaleA    = nullptr;
         void*                     m_deviceScaleB    = nullptr;
         void*                     m_deviceWorkspace = nullptr;
