@@ -6,8 +6,10 @@
 #include <complex>
 #include <cstring>
 #include <limits>
+#include <roc/hostnumerics/storage_size.hpp>
 #include <roc/hostnumerics/tensor.hpp>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -412,6 +414,9 @@ Tensor Tensor::copyConvertedTo(ScalarType destinationType,
 
 Tensor Tensor::copyConvertedTo(ScalarType destinationType, Layout destinationLayout,
                                const ScalarConversionOptions& options) const {
+    if (!isConcreteScalarType(destinationType))
+        throw std::runtime_error(
+            std::string(detail::message(detail::StorageError::InvalidScalarType)));
     if (destinationLayout.shape() != shape())
         throw std::runtime_error("Tensor conversion requires matching source and output shapes.");
     if (destinationType == type() && destinationLayout == layout()) return deepCopy();

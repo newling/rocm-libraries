@@ -201,6 +201,12 @@ void testTensorConversions() {
         << "Float8 codec mismatch.";
 }
 
+TEST(TensorCore, ConversionRejectsInvalidDestinationType) {
+    using namespace roc::hostnumerics;
+    const Tensor source(1.0f);
+    EXPECT_THROW(source.copyConvertedTo(ScalarType::Count, truncateAndWrap), std::runtime_error);
+}
+
 TEST(TensorCore, ConversionChecksIntegerValueDomain) {
     using namespace roc::hostnumerics;
     const ScalarConversionOptions saturate{IntegerRounding::TowardZero, IntegerOverflow::Saturate};
