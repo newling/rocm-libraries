@@ -4273,6 +4273,31 @@ void applyUniformSummationOrder(std::shared_ptr<void>  gemmData,
     }
 }
 
+namespace
+{
+    TensileDataGemm makeDefaultGemmData(hipblasOperation_t     opA,
+                                        hipblasOperation_t     opB,
+                                        hipDataType            typeA,
+                                        hipDataType            typeB,
+                                        hipDataType            typeC,
+                                        hipDataType            typeD,
+                                        rocblaslt_compute_type typeCompute,
+                                        size_t                 maxWorkspaceBytes)
+    {
+        return {.problem = CreateTensileProblem(opA,
+                                                opB,
+                                                typeA,
+                                                typeB,
+                                                typeC,
+                                                typeD,
+                                                typeCompute,
+                                                1.0f,
+                                                1.0f,
+                                                false,
+                                                maxWorkspaceBytes)};
+    }
+}
+
 void initTensileGemmData(rocblaslt_handle       handle,
                          rocblaslt::RocGemmType gemmType,
                          hipblasOperation_t     opA,
@@ -4285,23 +4310,10 @@ void initTensileGemmData(rocblaslt_handle       handle,
                          size_t                 maxWorkspaceBytes,
                          std::shared_ptr<void>& gemmData)
 {
-    float alpha = 1.0;
-    float beta  = 1.0;
     if(gemmType == rocblaslt::RocGemmType::ROCBLASLT_GEMM)
     {
-        TensileDataGemm data;
-        data.problem = CreateTensileProblem(opA,
-                                            opB,
-                                            typeA,
-                                            typeB,
-                                            typeC,
-                                            typeD,
-                                            typeCompute,
-                                            alpha,
-                                            beta,
-                                            false,
-                                            maxWorkspaceBytes);
-        gemmData     = std::static_pointer_cast<void>(std::make_shared<TensileDataGemm>(data));
+        gemmData = std::make_shared<TensileDataGemm>(makeDefaultGemmData(
+            opA, opB, typeA, typeB, typeC, typeD, typeCompute, maxWorkspaceBytes));
         return;
     }
     else if(gemmType == rocblaslt::RocGemmType::ROCBLASLT_GROUPED_GEMM)
@@ -4317,8 +4329,8 @@ void initTensileGemmData(rocblaslt_handle       handle,
                                                            typeC,
                                                            typeD,
                                                            typeCompute,
-                                                           alpha,
-                                                           beta,
+                                                           1.0f,
+                                                           1.0f,
                                                            true,
                                                            maxWorkspaceBytes));
         groupedInputs.grouped.resize(1);
@@ -4329,7 +4341,7 @@ void initTensileGemmData(rocblaslt_handle       handle,
             = std::shared_ptr<void>(tmp, [](auto p) { static_cast<void>(hipFree(p)); });
         data.hipHostMemorySize = INTERNAL_HIPHOSTMEM_SIZE;
 
-        gemmData = std::static_pointer_cast<void>(std::make_shared<TensileDataGroupedGemm>(data));
+        gemmData = std::make_shared<TensileDataGroupedGemm>(std::move(data));
         return;
     }
 
@@ -4340,17 +4352,8 @@ namespace
 {
     TensileDataGemm makeDefaultDescData(hipDataType dataType, rocblaslt_compute_type typeCompute)
     {
-        return {.problem = CreateTensileProblem(HIPBLAS_OP_N,
-                                                HIPBLAS_OP_N,
-                                                dataType,
-                                                dataType,
-                                                dataType,
-                                                dataType,
-                                                typeCompute,
-                                                1.0f,
-                                                1.0f,
-                                                false,
-                                                0)};
+        return makeDefaultGemmData(
+            HIPBLAS_OP_N, HIPBLAS_OP_N, dataType, dataType, dataType, dataType, typeCompute, 0);
     }
 
     struct DescDataSlot
@@ -4364,25 +4367,34 @@ namespace
         std::shared_ptr<TensileDataGemm> spare;
     };
 
-    thread_local bool descDataSlotsDestroyed = false;
+    enum class DescDataSlotsState
+    {
+        Uninitialized,
+        Active,
+        Destroyed,
+    };
+
+    constinit thread_local auto descDataSlotsState = DescDataSlotsState::Uninitialized;
 
     struct DescDataSlots
     {
         std::unordered_map<int, DescDataSlot> entries;
 
+        DescDataSlots()
+        {
+            descDataSlotsState = DescDataSlotsState::Active;
+        }
+
         ~DescDataSlots()
         {
-            descDataSlotsDestroyed = true;
+            descDataSlotsState = DescDataSlotsState::Destroyed;
         }
     };
 
-    DescDataSlots* descDataSlots()
+    DescDataSlots& descDataSlots()
     {
-        // A caller's thread-local destructor can use descriptors after the slots are destroyed.
-        if(descDataSlotsDestroyed)
-            return nullptr;
         thread_local DescDataSlots slots;
-        return &slots;
+        return slots;
     }
 }
 
@@ -4390,15 +4402,15 @@ int acquireTensileGemmData(hipDataType            dataType,
                            rocblaslt_compute_type typeCompute,
                            std::shared_ptr<void>& gemmData)
 {
-    auto slots = descDataSlots();
-    if(!slots)
+    // A caller's thread-local destructor can use descriptors after the slots are destroyed.
+    if(descDataSlotsState == DescDataSlotsState::Destroyed)
     {
         gemmData = std::make_shared<TensileDataGemm>(makeDefaultDescData(dataType, typeCompute));
         return -1;
     }
 
     const int key  = (static_cast<int>(dataType) << 16) | static_cast<int>(typeCompute);
-    auto&     slot = slots->entries.try_emplace(key, dataType, typeCompute).first->second;
+    auto&     slot = descDataSlots().entries.try_emplace(key, dataType, typeCompute).first->second;
     if(auto data = std::move(slot.spare))
     {
         // Assignment resets every field and lets the vectors reuse their allocations.
@@ -4414,13 +4426,12 @@ int acquireTensileGemmData(hipDataType            dataType,
 
 void releaseTensileGemmData(int poolKey, std::shared_ptr<void>& gemmData)
 {
-    if(gemmData.use_count() != 1)
+    // A thread that only destroys descriptors has no slots to put them in.
+    if(descDataSlotsState != DescDataSlotsState::Active || gemmData.use_count() != 1)
         return;
-    auto slots = descDataSlots();
-    if(!slots)
-        return;
-    auto it = slots->entries.find(poolKey);
-    if(it != slots->entries.end() && !it->second.spare)
+    auto& entries = descDataSlots().entries;
+    auto  it      = entries.find(poolKey);
+    if(it != entries.end() && !it->second.spare)
         it->second.spare = std::static_pointer_cast<TensileDataGemm>(std::move(gemmData));
 }
 
@@ -7374,7 +7385,7 @@ rocblaslt_status gemmCreate(RocblasltContractionProblem const& problem,
             if(cacheTuningKey)
                 data.tuningKey = RocblasltContractionProblem2ProblemOverride(problem);
 
-            gemmData = std::static_pointer_cast<void>(std::make_shared<TensileDataGemm>(data));
+            gemmData = std::make_shared<TensileDataGemm>(std::move(data));
         }
 
         status = rocblaslt_status_success;
