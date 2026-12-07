@@ -6,16 +6,20 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <roc/hostnumerics/shape.hpp>
+#include <roc/hostnumerics/storage_size.hpp>
 #include <roc/hostnumerics/tensor.hpp>
 #include <set>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "detail/index_iteration.hpp"
 #include "detail/layout_analysis.hpp"
+#include "detail/layout_iteration.hpp"
 #include "detail/prepared_scalar_storage.hpp"
 #include "detail/tensor_conversion.hpp"
 #include "detail/tensor_storage.hpp"
@@ -87,51 +91,35 @@ bool detail::byteRangesOverlap(std::span<const std::byte> left, std::span<const 
            less(right.data(), left.data() + left.size());
 }
 
-detail::Expected<size_t, detail::StorageFailure> detail::getStorageBytesForLayout(
-    ScalarType type, const Layout& layout) noexcept {
-    if (!isConcreteScalarType(type)) {
-        return detail::Unexpected(detail::StorageFailure(detail::StorageError::InvalidScalarType));
-    }
-    const auto bounds = layout.getElementBounds();
-    if (!bounds) return detail::Unexpected(detail::StorageFailure(bounds.error()));
-    if (!*bounds) return 0;
-    const auto [lower, upper] = **bounds;
-    if (lower < 0) {
-        return detail::Unexpected(detail::StorageFailure(detail::StorageError::BeforeStorageBase));
-    }
-    const uint64_t bits = scalarTypeInfo(type).storageBits;
-    const uint64_t elementCount = static_cast<uint64_t>(upper) + 1;
-    if (elementCount > std::numeric_limits<uint64_t>::max() / bits) {
-        return detail::Unexpected(detail::StorageFailure(detail::StorageError::SizeOverflow));
-    }
-    const uint64_t totalBits = elementCount * bits;
-    const uint64_t bytes = totalBits / 8 + static_cast<uint64_t>(totalBits % 8 != 0);
-    if (bytes > std::numeric_limits<size_t>::max()) {
-        return detail::Unexpected(detail::StorageFailure(detail::StorageError::ByteCountOverflow));
-    }
-    return static_cast<size_t>(bytes);
-}
-
-size_t storageBytesForLayout(ScalarType type, const Layout& layout) {
-    const auto result = detail::getStorageBytesForLayout(type, layout);
-    if (!result) throw std::runtime_error(std::string(detail::message(result.error())));
-    return *result;
-}
-
 Tensor::Tensor(ScalarType type, Shape shape)
     : Tensor(type, Layout::contiguousLastDimensionFastest(shape)) {}
 
 Tensor::Tensor(ScalarType type, Layout layout)
-    : m_type(type),
-      m_layout(std::move(layout)),
-      m_storage(allocateZeroInitializedStorage(storageBytesForLayout(m_type, m_layout))) {}
+    : Tensor(type, std::move(layout), Initialization::Zero) {}
 
-Tensor Tensor::allocateUninitialized(ScalarType type, Layout layout) {
+Tensor::Tensor(ScalarType type, Layout layout, Initialization initialization) {
     const size_t bytes = storageBytesForLayout(type, layout);
-    if (scalarTypeInfo(type).isPacked())
+    if (initialization == Initialization::Uninitialized && scalarTypeInfo(type).isPacked())
         throw std::runtime_error(
             "Uninitialized Tensor allocation requires a byte-addressable scalar type.");
-    return Tensor(type, std::move(layout), allocateUninitializedStorage(bytes));
+    auto owner = initialization == Initialization::Zero
+                     ? std::make_shared<std::byte[]>(bytes)
+                     : std::make_shared_for_overwrite<std::byte[]>(bytes);
+    m_view = std::make_shared<View>(type, std::move(layout), owner,
+                                    std::span<std::byte>(owner.get(), bytes));
+}
+
+Tensor::Tensor(ScalarType type, Layout layout, std::shared_ptr<void> lifetimeAnchor,
+               std::span<std::byte> bytes) {
+    if (!bytes.empty() && lifetimeAnchor.use_count() == 0)
+        throw std::runtime_error("Nonempty Tensor storage requires a lifetime anchor.");
+    if (bytes.size() < storageBytesForLayout(type, layout))
+        throw std::runtime_error("Tensor storage is too small for its layout.");
+    m_view = std::make_shared<View>(type, std::move(layout), std::move(lifetimeAnchor), bytes);
+}
+
+Tensor Tensor::allocateUninitialized(ScalarType type, Layout layout) {
+    return Tensor(type, std::move(layout), Initialization::Uninitialized);
 }
 
 Tensor Tensor::allocateUninitialized(ScalarType type, Shape shape) {
@@ -140,48 +128,35 @@ Tensor Tensor::allocateUninitialized(ScalarType type, Shape shape) {
 
 Tensor Tensor::copyEncodedBackingStorage(ScalarType type, Layout layout,
                                          std::span<const std::byte> storage) {
-    return Tensor(type, std::move(layout),
-                  storageFromVector(std::vector<std::byte>(storage.begin(), storage.end())));
+    auto owner = std::make_shared_for_overwrite<std::byte[]>(storage.size());
+    const Tensor result(type, std::move(layout), owner, std::span(owner.get(), storage.size()));
+    std::ranges::copy(storage, result.rawEncodedBackingStorage().begin());
+    return result;
 }
 
 Tensor Tensor::takeOwnershipOfEncodedBackingStorage(ScalarType type, Layout layout,
                                                     std::vector<std::byte> storage) {
-    return Tensor(type, std::move(layout), storageFromVector(std::move(storage)));
+    auto owner = std::make_shared<std::vector<std::byte>>(std::move(storage));
+    return Tensor(type, std::move(layout), owner, std::span<std::byte>(*owner));
 }
 
 Tensor Tensor::shareExternalMutableBackingStorage(ScalarType type, Layout layout,
                                                   std::shared_ptr<void> lifetimeAnchor,
                                                   std::span<std::byte> storage) {
-    return Tensor(type, std::move(layout), SharedStorage(std::move(lifetimeAnchor), storage));
+    return Tensor(type, std::move(layout), std::move(lifetimeAnchor), storage);
 }
 
 Tensor Tensor::shareStorageWithLayout(Layout layout) const {
-    return Tensor(m_type, std::move(layout), m_storage);
+    return Tensor(type(), std::move(layout), m_view->lifetimeAnchor, rawEncodedBackingStorage());
 }
 
 Tensor Tensor::deepCopy() const {
-    return copyEncodedBackingStorage(m_type, m_layout, rawEncodedBackingStorage());
+    return copyEncodedBackingStorage(type(), layout(), rawEncodedBackingStorage());
 }
 
 void Tensor::copyLogicalElementsToEncodedStorage(std::span<std::byte> destination) const {
-    const size_t required = storageBytesForLayout(m_type, m_layout);
-    if (destination.size() < required)
-        throw std::runtime_error("Tensor copy destination storage is too small.");
-    if (detail::byteRangesOverlap(rawEncodedBackingStorage(), destination)) {
-        Tensor staged(m_type, m_layout);
-        staged.copyLogicalElementsFrom(*this);
-        staged.copyLogicalElementsToEncodedStorage(destination);
-        return;
-    }
-
-    const uint16_t bits = scalarTypeInfo(m_type).storageBits;
-    shape().forEachCoordinateLastDimensionFastest(
-        IndexRange::all(shape().elementCount()), [&](size_t, std::span<const size_t> indices) {
-            const uint64_t offset =
-                detail::preparedBitOffset(m_type, detail::preparedElementOffset(layout(), indices));
-            detail::preparedCopyBitRange(rawEncodedBackingStorage(), offset, destination, offset,
-                                         bits);
-        });
+    copySelectedElementsToEncodedStorage(destination, IndexRange::all(elementCount()),
+                                         Permutation::identity(shape().rank()));
 }
 
 void Tensor::copySelectedElementsToEncodedStorage(std::span<std::byte> destination,
@@ -198,23 +173,23 @@ void Tensor::copySelectedElementsToEncodedStorage(std::span<std::byte> destinati
 
 Tensor Tensor::copySelectedElements(std::span<const size_t> linearIndices,
                                     const Permutation& indexOrder) const {
-    Tensor result(m_type, Shape{linearIndices.size()});
-    const uint16_t bits = scalarTypeInfo(m_type).storageBits;
+    Tensor result(type(), Shape{linearIndices.size()});
+    const uint16_t bits = scalarTypeInfo(type()).storageBits;
     // The result layout has already validated that all offsets fit ptrdiff_t.
     size_t destinationIndex = 0;
     shape().forEachCoordinate(linearIndices, indexOrder, [&](std::span<const size_t> indices) {
         detail::preparedCopyBitRange(
             rawEncodedBackingStorage(),
-            detail::preparedBitOffset(m_type, detail::preparedElementOffset(layout(), indices)),
+            detail::preparedBitOffset(type(), detail::preparedElementOffset(layout(), indices)),
             result.rawEncodedBackingStorage(),
-            detail::preparedBitOffset(m_type, static_cast<ptrdiff_t>(destinationIndex)), bits);
+            detail::preparedBitOffset(type(), static_cast<ptrdiff_t>(destinationIndex)), bits);
         ++destinationIndex;
     });
     return result;
 }
 
 void Tensor::copyLogicalElementsFrom(const Tensor& source) const {
-    if (m_type != source.m_type)
+    if (type() != source.type())
         throw std::runtime_error("Tensor copy requires matching scalar types.");
     if (shape() != source.shape())
         throw std::runtime_error("Tensor copy requires matching shapes.");
@@ -230,39 +205,10 @@ void Tensor::copyLogicalElementsFrom(const Tensor& source) const {
         copyLogicalElementsFrom(staged);
         return;
     }
-    detail::TensorConversion(source, *this, detail::operationStoreOptions(m_type)).copyAll();
+    // The same-type traversal copies encodings and never converts a value.
+    detail::TensorConversion(source, *this,
+                             {IntegerRounding::TowardZero, IntegerOverflow::ModuloWrap})
+        .copyAll();
 }
 
-Tensor::SharedStorage::SharedStorage(std::shared_ptr<void> lifetimeAnchor,
-                                     std::span<std::byte> bytes)
-    : lifetimeAnchor(std::move(lifetimeAnchor)), bytes(bytes) {
-    if (!this->bytes.empty() && this->lifetimeAnchor.use_count() == 0)
-        throw std::runtime_error("Nonempty Tensor storage requires a lifetime anchor.");
-}
-
-Tensor::Tensor(ScalarType type, Layout layout, SharedStorage storage)
-    : m_type(type), m_layout(std::move(layout)), m_storage(std::move(storage)) {
-    validateStorage();
-}
-
-Tensor::SharedStorage Tensor::allocateZeroInitializedStorage(size_t bytes) {
-    auto owner = std::make_shared<std::vector<std::byte>>(bytes);
-    return SharedStorage(owner, std::span<std::byte>(*owner));
-}
-
-Tensor::SharedStorage Tensor::allocateUninitializedStorage(size_t bytes) {
-    std::shared_ptr<void> owner(new std::byte[bytes], std::default_delete<std::byte[]>());
-    return SharedStorage(owner, std::span<std::byte>(static_cast<std::byte*>(owner.get()), bytes));
-}
-
-Tensor::SharedStorage Tensor::storageFromVector(std::vector<std::byte> storage) {
-    auto owner = std::make_shared<std::vector<std::byte>>(std::move(storage));
-    return SharedStorage(owner, std::span<std::byte>(*owner));
-}
-
-void Tensor::validateStorage() {
-    const size_t required = storageBytesForLayout(m_type, m_layout);
-    if (m_storage.bytes.size() < required)
-        throw std::runtime_error("Tensor storage is too small for its layout.");
-}
 }  // namespace roc::hostnumerics

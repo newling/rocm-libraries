@@ -955,8 +955,7 @@ TEST(LayoutCpp, ReachableBoundsAndOverflowContext) {
     static_assert(noexcept(std::declval<const Layout&>().getElementBounds()));
     using Bounds = std::optional<ElementOffsetBounds>;
     for (const auto& [layout, expected] :
-         {std::pair{Layout(Shape{}, {}, 0), Bounds{{0, 0}}},
-          std::pair{Layout(Shape{}, {}, -7), Bounds{{-7, -7}}},
+         {std::pair{Layout{}, Bounds{{0, 0}}}, std::pair{Layout(Shape{}, {}, -7), Bounds{{-7, -7}}},
           std::pair{Layout(Shape{2, 3}, {-3, 1}, 3), Bounds{{0, 5}}},
           std::pair{Layout(Shape{2, 3}, {0, 0}, 4), Bounds{{4, 4}}},
           std::pair{Layout(Shape{2, 0}, {1, 1}, 9), Bounds{}}}) {

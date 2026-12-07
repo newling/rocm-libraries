@@ -71,6 +71,7 @@ endfunction()
 add_library(hostnumerics-core STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/periodic_initialization.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/reshape_permutation.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/storage_size.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tensor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/tensor_transformations.cpp"
 )
@@ -151,6 +152,7 @@ target_sources(hostnumerics-core
             "${CMAKE_CURRENT_SOURCE_DIR}/include/roc/hostnumerics/detail/layout_offset.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/include/roc/hostnumerics/detail/prime.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/include/roc/hostnumerics/detail/small_float.hpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/include/roc/hostnumerics/storage_size.hpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/include/roc/hostnumerics/tensor.hpp"
 )
 set_target_properties(hostnumerics-core

@@ -141,6 +141,7 @@ add_executable(
     tensor_encoded_copy_test.cpp
     tensor_layout_storage_test.cpp
     tensor_storage_test.cpp
+    tensor_tutorial_test.cpp
     tensor_transformations_test.cpp
 )
 target_link_libraries(hostnumerics-core-tests PRIVATE roc::hostnumerics-core GTest::gtest_main)

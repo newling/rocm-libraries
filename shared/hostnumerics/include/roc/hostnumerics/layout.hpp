@@ -63,6 +63,7 @@ struct ElementOffsetBounds {
 // not know the extent of the underlying storage.
 class Layout {
    public:
+    Layout() = default;
     Layout(const Layout&) = default;
 
     // Moving leaves the source as a scalar with zero offset.
@@ -216,7 +217,7 @@ class Layout {
    private:
     Shape m_shape;
     std::vector<ptrdiff_t> m_strides;
-    ptrdiff_t m_offset;
+    ptrdiff_t m_offset = 0;
 };
 
 }  // namespace roc::hostnumerics

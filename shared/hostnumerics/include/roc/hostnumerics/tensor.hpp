@@ -10,16 +10,17 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <roc/hostnumerics/index_range.hpp>
 #include <roc/hostnumerics/layout.hpp>
 #include <roc/hostnumerics/permutation.hpp>
 #include <roc/hostnumerics/scalar_storage.hpp>
+#include <roc/hostnumerics/shape.hpp>
+#include <roc/hostnumerics/storage_size.hpp>
 #include <set>
 #include <span>
 #include <stdexcept>
-#include <string_view>
 #include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace roc::hostnumerics {
@@ -99,53 +100,12 @@ ScalarCode<Tag> encodeTensorScalarCode(Source value, const ScalarConversionOptio
         return encodeScalarCode<Tag>(value, options);
     }
 }
-
-// Checked storage geometry shared by throwing factories and product translators.
-enum class StorageError {
-    InvalidScalarType,
-    BeforeStorageBase,
-    SizeOverflow,
-    ByteCountOverflow,
-};
-
-inline constexpr std::string_view message(StorageError error) noexcept {
-    switch (error) {
-        case StorageError::InvalidScalarType:
-            return "Invalid Tensor scalar type.";
-        case StorageError::BeforeStorageBase:
-            return "Tensor layout addresses before the storage base.";
-        case StorageError::SizeOverflow:
-            return "Tensor storage size overflow.";
-        case StorageError::ByteCountOverflow:
-            return "Tensor storage byte count overflow.";
-    }
-    return "Unknown StorageError failure.";
-}
-
-struct StorageFailure {
-    std::variant<StorageError, LayoutFailure> cause;
-    StorageFailure(StorageError error) noexcept : cause(error) {}
-    StorageFailure(LayoutFailure error) noexcept : cause(error) {}
-};
-inline std::string message(const StorageFailure& failure) {
-    return std::visit(
-        [](const auto& error) -> std::string {
-            if constexpr (std::is_same_v<std::decay_t<decltype(error)>, LayoutFailure>)
-                return error.message();
-            else
-                return std::string(message(error));
-        },
-        failure.cause);
-}
-
-Expected<size_t, StorageFailure> getStorageBytesForLayout(ScalarType type,
-                                                          const Layout& layout) noexcept;
 }  // namespace detail
-size_t storageBytesForLayout(ScalarType type, const Layout& layout);
 
 // Runtime tensor handle consisting of a ScalarType, Layout, and owner-anchored
-// storage. Copies share storage. deepCopy() duplicates the complete backing storage,
-// while shareStorageWithLayout() applies another layout to the same bytes. Const
+// storage. Copying or moving a handle shares the same view. deepCopy() duplicates
+// the complete backing storage. shareStorageWithLayout() applies another layout to
+// the same bytes, with its offset measured from the start of the backing storage. Const
 // Tensor handles retain shallow mutability, so writes are visible through every
 // shared handle.
 //
@@ -153,13 +113,13 @@ size_t storageBytesForLayout(ScalarType type, const Layout& layout);
 // retains a caller-supplied lifetime anchor and performs no copy.
 class Tensor {
    public:
+    Tensor(const Tensor&) noexcept = default;
+    Tensor& operator=(const Tensor&) noexcept = default;
+
     // A rank-zero tensor whose ScalarType is the native mapping of Source.
-    template <typename Source>
-        requires NativeScalar<Source>
-    explicit Tensor(Source value) : Tensor(nativeScalarType<std::remove_cvref_t<Source>>, Shape{}) {
-        encodeScalar(m_type, rawEncodedBackingStorage(), 0, value,
-                     detail::operationStoreOptions(m_type));
-    }
+    template <NativeScalar Source>
+    explicit Tensor(Source value)
+        : Tensor(copyNativeValues(Shape{}, std::span<const Source>(&value, 1))) {}
 
     // Allocates storage with every bit zero. The shape form uses
     // Layout::contiguousLastDimensionFastest.
@@ -173,8 +133,7 @@ class Tensor {
 
     static Tensor allocateUninitialized(ScalarType type, Shape shape);
 
-    template <typename Source>
-        requires NativeScalar<Source>
+    template <NativeScalar Source>
     static Tensor scalar(ScalarType type, Source value, const ScalarConversionOptions& options) {
         Tensor result(type, Shape{});
         result.storeFrom({}, value, options);
@@ -200,7 +159,7 @@ class Tensor {
 
     // Converts values in last-dimension-fastest order, with the same value
     // requirements as copyConvertedTo().
-    template <typename Source>
+    template <NativeScalar Source>
     static Tensor copyValuesWithConversion(ScalarType type, Shape shape,
                                            std::span<const Source> values,
                                            const ScalarConversionOptions& options) {
@@ -219,85 +178,83 @@ class Tensor {
         return result;
     }
 
-    template <typename Source>
+    // Copies exactly one native value per logical element in last-dimension-fastest order.
+    template <NativeScalar Source>
     static Tensor copyNativeValues(Shape shape, std::span<const Source> values) {
-        // Every value is representable, so the policy does not affect the result.
-        return copyValuesWithConversion(nativeScalarType<Source>, std::move(shape), values,
-                                        detail::operationStoreOptions(nativeScalarType<Source>));
+        if (values.size() != shape.elementCount())
+            throw std::runtime_error("Tensor value count does not match shape.");
+        return copyNativeStorage(Layout::contiguousLastDimensionFastest(shape), values);
     }
 
-    template <typename Source>
+    // Copies the entire native backing array, including gaps and trailing padding.
+    template <NativeScalar Source>
     static Tensor copyNativeStorage(Layout layout, std::span<const Source> values) {
         constexpr ScalarType type = nativeScalarType<Source>;
         static_assert(scalarTypeInfo(type).storageBits == sizeof(Source) * 8,
                       "Native Tensor storage requires one scalar per C++ object.");
-        const std::span<const std::byte> bytes = std::as_bytes(values);
-        const size_t required = ::roc::hostnumerics::storageBytesForLayout(type, layout);
-        if (bytes.size() < required)
-            throw std::runtime_error("Native Tensor storage is too small for its layout.");
-        return copyEncodedBackingStorage(type, std::move(layout), bytes);
+        return copyEncodedBackingStorage(type, std::move(layout), std::as_bytes(values));
     }
 
-    template <typename Source>
+    template <NativeScalar Source>
     static Tensor copyNativeStorage(Layout layout, std::span<Source> values) {
         return copyNativeStorage(std::move(layout), std::span<const Source>(values));
     }
 
-    template <typename Source>
+    template <NativeScalar Source>
     static Tensor copyNativeStorage(std::span<const Source> values) {
         return copyNativeStorage(Layout::contiguousLastDimensionFastest(Shape{values.size()}),
                                  values);
     }
 
-    template <typename Source>
+    template <NativeScalar Source>
     static Tensor copyNativeStorage(std::span<Source> values) {
         return copyNativeStorage(std::span<const Source>(values));
     }
 
-    ScalarType type() const {
-        return m_type;
+    ScalarType type() const noexcept {
+        return m_view->type;
     }
 
-    const Shape& shape() const {
-        return m_layout.shape();
+    const Shape& shape() const noexcept {
+        return layout().shape();
     }
 
-    const Layout& layout() const {
-        return m_layout;
+    const Layout& layout() const noexcept {
+        return m_view->layout;
     }
 
-    size_t elementCount() const {
-        return m_layout.shape().elementCount();
+    size_t elementCount() const noexcept {
+        return shape().elementCount();
     }
 
     // Element reads use the caller's options and decodeScalar's value requirements.
-    template <typename Target>
+    template <NativeScalar Target>
     Target item(const ScalarConversionOptions& options) const {
         if (shape().rank() != 0)
             throw std::runtime_error("Tensor item requires a rank-zero tensor.");
-        return decodeScalar<Target>(
-            type(), rawEncodedBackingStorage(),
-            static_cast<size_t>(checkedElementOffset(std::span<const size_t>{})), options);
+        return loadAs<Target>({}, options);
     }
 
-    std::span<std::byte> rawEncodedBackingStorage() const {
-        return m_storage.bytes;
+    // Borrows the entire allocation, including gaps and padding. Keep a handle
+    // to this storage alive while using the span.
+    std::span<std::byte> rawEncodedBackingStorage() const noexcept {
+        return m_view->bytes;
     }
 
-    template <typename Target>
+    template <NativeScalar Target>
     Target loadAs(std::span<const size_t> indices, const ScalarConversionOptions& options) const {
-        return decodeScalar<Target>(m_type, rawEncodedBackingStorage(),
+        return decodeScalar<Target>(type(), rawEncodedBackingStorage(),
                                     static_cast<size_t>(checkedElementOffset(indices)), options);
     }
 
-    template <typename Target>
+    template <NativeScalar Target>
     Target loadAs(std::initializer_list<size_t> indices,
                   const ScalarConversionOptions& options) const {
         return loadAs<Target>(std::span<const size_t>(indices.begin(), indices.size()), options);
     }
 
     // Element writes enforce the destination value requirements of copyConvertedTo().
-    template <typename Source>
+    template <NativeScalar Source>
     void storeFrom(std::span<const size_t> indices, Source value,
                    const ScalarConversionOptions& options) const {
         const size_t offset = static_cast<size_t>(checkedElementOffset(indices));
@@ -308,7 +265,7 @@ class Tensor {
         });
     }
 
-    template <typename Source>
+    template <NativeScalar Source>
     void storeFrom(std::initializer_list<size_t> indices, Source value,
                    const ScalarConversionOptions& options) const {
         storeFrom(std::span<const size_t>(indices.begin(), indices.size()), std::move(value),
@@ -348,11 +305,13 @@ class Tensor {
     // Inserts a singleton dimension without copying storage.
     Tensor expandDims(size_t axis) const;
 
-    // Returns a shallow NumPy-style broadcast view. Missing leading
-    // dimensions and expanded singleton dimensions receive stride zero.
+    // Follows NumPy's trailing-axis broadcasting rules. Expanded axes have
+    // stride zero. The view is writable, so a write changes every coordinate
+    // that addresses the same element.
     Tensor broadcastTo(Shape shape) const;
 
-    // New storage bits are zero; existing logical elements retain their encodings.
+    // Pads each axis at the high end with zero bits. For E8M0 the zero code
+    // represents 2^-127. Existing logical elements retain their encodings.
     Tensor copyWithZeroPadding(Shape shape) const;
 
     // destinationToSource[d] names the source dimension copied to destination dimension d.
@@ -382,32 +341,22 @@ class Tensor {
                                                   const Permutation& order) const;
 
     ptrdiff_t checkedElementOffset(std::span<const size_t> indices) const {
-        const auto result = m_layout.elementOffset(indices);
+        const auto result = layout().elementOffset(indices);
         if (!result) throw std::runtime_error(result.error().message());
         return *result;
     }
 
-    struct SharedStorage {
-        SharedStorage() = default;
-
-        SharedStorage(std::shared_ptr<void> lifetimeAnchor, std::span<std::byte> bytes);
-
+    struct View {
+        ScalarType type;
+        Layout layout;
         std::shared_ptr<void> lifetimeAnchor;
         std::span<std::byte> bytes;
     };
 
-    Tensor(ScalarType type, Layout layout, SharedStorage storage);
-
-    static SharedStorage allocateZeroInitializedStorage(size_t bytes);
-
-    static SharedStorage allocateUninitializedStorage(size_t bytes);
-
-    static SharedStorage storageFromVector(std::vector<std::byte> storage);
-
-    void validateStorage();
-
-    ScalarType m_type;
-    Layout m_layout;
-    SharedStorage m_storage;
+    enum class Initialization { Zero, Uninitialized };
+    Tensor(ScalarType type, Layout layout, Initialization initialization);
+    Tensor(ScalarType type, Layout layout, std::shared_ptr<void> lifetimeAnchor,
+           std::span<std::byte> bytes);
+    std::shared_ptr<const View> m_view;
 };
 }  // namespace roc::hostnumerics
