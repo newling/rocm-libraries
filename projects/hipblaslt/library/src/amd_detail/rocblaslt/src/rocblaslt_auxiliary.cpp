@@ -1102,43 +1102,37 @@ rocblaslt_status rocblaslt_emulation_desc_get_attribute(hipblasLtEmulationDesc_t
                                 : sizeof(int32_t);
     if(sizeWritten)
         *sizeWritten = required;
-    if(sizeInBytes != 0 && sizeInBytes < required)
-        return rocblaslt_status_invalid_value;
+
+    const void* source;
     switch(attr)
     {
     case HIPBLASLT_EMULATION_DESC_STRATEGY:
-        if(sizeInBytes == 0)
-            break;
-        memcpy(buf, &desc->emulation_strategy, sizeof(int32_t));
+        source = &desc->emulation_strategy;
         break;
     case HIPBLASLT_EMULATION_DESC_SPECIAL_VALUES_SUPPORT:
-        if(sizeInBytes == 0)
-            break;
-        memcpy(buf, &desc->emulation_sv_support, sizeof(int32_t));
+        source = &desc->emulation_sv_support;
         break;
     case HIPBLASLT_EMULATION_DESC_FIXEDPOINT_MAX_MANTISSA_BIT_COUNT:
-        if(sizeInBytes == 0)
-            break;
-        memcpy(buf, &desc->emulation_fixedpoint_max_mantissa_bits, sizeof(int32_t));
+        source = &desc->emulation_fixedpoint_max_mantissa_bits;
         break;
     case HIPBLASLT_EMULATION_DESC_FIXEDPOINT_MANTISSA_CONTROL:
-        if(sizeInBytes == 0)
-            break;
-        memcpy(buf, &desc->emulation_fixedpoint_mantissa_control, sizeof(int32_t));
+        source = &desc->emulation_fixedpoint_mantissa_control;
         break;
     case HIPBLASLT_EMULATION_DESC_FIXEDPOINT_MANTISSA_BIT_OFFSET:
-        if(sizeInBytes == 0)
-            break;
-        memcpy(buf, &desc->emulation_fixedpoint_mantissa_bit_offset, sizeof(int32_t));
+        source = &desc->emulation_fixedpoint_mantissa_bit_offset;
         break;
     case HIPBLASLT_EMULATION_DESC_FIXEDPOINT_MANTISSA_BIT_COUNT_POINTER:
-        if(sizeInBytes == 0)
-            break;
-        memcpy(buf, &desc->emulation_fixedpoint_mantissa_bit_count_pointer, sizeof(int32_t*));
+        source = &desc->emulation_fixedpoint_mantissa_bit_count_pointer;
         break;
     default:
         return rocblaslt_status_invalid_value;
     }
+
+    if(sizeInBytes == 0)
+        return rocblaslt_status_success;
+    if(sizeInBytes < required)
+        return rocblaslt_status_invalid_value;
+    memcpy(buf, source, required);
     return rocblaslt_status_success;
 }
 
