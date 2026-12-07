@@ -1223,22 +1223,20 @@ hipblasStatus_t hipblasLtMatrixLayoutSetAttribute(hipblasLtMatrixLayout_t       
  *  @param[in]
  *  attr        The attribute that will be retrieved by this function. See
  * \ref hipblasLtMatrixLayoutAttribute_t.
- *  @param[out]
- *  buf         Memory address containing the attribute value retrieved by this
- * function.
- *  @param[in]
- *  sizeInBytes Size of the \p buf buffer (in bytes) for verification.
- *  @param[out]
- *  sizeWritten Valid only when the return value is HIPBLAS_STATUS_SUCCESS. If
- * sizeInBytes is non-zero, then sizeWritten is the number of bytes actually
- * written. If sizeInBytes is 0, then sizeWritten is the number of bytes needed
- * to write the full contents.
+ *  @param[out] buf          Receives the attribute value. May be NULL for a zero-size query.
+ *  @param[in]  sizeInBytes  Capacity of \p buf in bytes. Pass 0 to query the required size.
+ *  @param[out] sizeWritten  On success, receives the number of bytes copied or the required size
+ *                           for a zero-size query. May be NULL when \p sizeInBytes is nonzero.
  *
- *  \retval HIPBLAS_STATUS_SUCCESS       If the attribute's value was successfully
- * written to user memory. \retval HIPBLAS_STATUS_INVALID_VALUE If \p
- * sizeInBytes is 0 and \p sizeWritten is NULL, or if \p sizeInBytes is non-zero
- * and \p buf is NULL, or \p sizeInBytes doesn't match the size of the internal storage
- * for the selected attribute.
+ *  \retval HIPBLAS_STATUS_SUCCESS         The value was copied to \p buf or its size was
+ *                                         reported through \p sizeWritten for a zero-size query.
+ *  \retval HIPBLAS_STATUS_NOT_INITIALIZED \p matLayout is NULL.
+ *  \retval HIPBLAS_STATUS_INVALID_VALUE   \p attr is unrecognized or an output argument is invalid.
+ *                                         A zero-size query requires a non-null \p sizeWritten.
+ *                                         A nonzero size requires a non-null buffer large enough
+ *                                         for the value. A nonzero read of
+ *                                         \c HIPBLASLT_MATRIX_LAYOUT_BATCH_MODE requires the
+ *                                         exact size of the value.
  */
 HIPBLASLT_EXPORT
 hipblasStatus_t hipblasLtMatrixLayoutGetAttribute(hipblasLtMatrixLayout_t          matLayout,
@@ -1548,22 +1546,17 @@ hipblasStatus_t hipblasLtMatmulPreferenceSetAttribute(hipblasLtMatmulPreference_
  *  @param[in]
  *  attr        The attribute that will be retrieved by this function. See
  * \ref hipblasLtMatmulPreferenceAttributes_t.
- *  @param[out]
- *  buf         Memory address containing the attribute value retrieved by this
- * function.
- *  @param[in]
- *  sizeInBytes Size of the \p buf buffer (in bytes) for verification.
- *  @param[out]
- *  sizeWritten Valid only when the return value is HIPBLAS_STATUS_SUCCESS. If
- * sizeInBytes is non-zero, then sizeWritten is the number of bytes actually
- * written. If sizeInBytes is 0, then sizeWritten is the number of bytes needed
- * to write the full contents.
+ *  @param[out] buf          Receives the attribute value. May be NULL for a zero-size query.
+ *  @param[in]  sizeInBytes  Capacity of \p buf in bytes. Pass 0 to query the required size.
+ *  @param[out] sizeWritten  On success, receives the number of bytes copied or the required size
+ *                           for a zero-size query. May be NULL when \p sizeInBytes is nonzero.
  *
- *  \retval HIPBLAS_STATUS_SUCCESS       If the attribute's value was successfully
- * written to user memory. \retval HIPBLAS_STATUS_INVALID_VALUE If \p
- * sizeInBytes is 0 and \p sizeWritten is NULL, or if \p sizeInBytes is non-zero
- * and \p buf is NULL, or \p sizeInBytes doesn't match the size of the internal storage
- * for the selected attribute.
+ *  \retval HIPBLAS_STATUS_SUCCESS       The value was copied to \p buf or its size was reported
+ *                                       through \p sizeWritten for a zero-size query.
+ *  \retval HIPBLAS_STATUS_INVALID_VALUE \p pref is NULL, \p attr is unrecognized, or an output
+ *                                       argument is invalid. A zero-size query requires a
+ *                                       non-null \p sizeWritten. A nonzero size requires a
+ *                                       non-null buffer large enough for the value.
  */
 HIPBLASLT_EXPORT
 hipblasStatus_t hipblasLtMatmulPreferenceGetAttribute(hipblasLtMatmulPreference_t           pref,
