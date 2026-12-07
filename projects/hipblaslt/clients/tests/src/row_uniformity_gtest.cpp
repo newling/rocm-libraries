@@ -108,9 +108,9 @@ namespace
     constexpr size_t kMaxSweepCandidates     = 30;
     // Split dynamic StreamK solutions run per case.
     constexpr size_t kMaxDynamicSplitCandidates = 8;
-    constexpr uint64_t kOperandASeedOffset     = 0;
-    constexpr uint64_t kOperandBSeedOffset     = 1;
-    constexpr uint64_t kOperandLargeSeedOffset = 2;
+    constexpr uint64_t kOperandASeedOffset        = 0;
+    constexpr uint64_t kOperandBSeedOffset        = 1;
+    constexpr uint64_t kOperandLargeSeedOffset    = 2;
 
     bool gpuAvailable()
     {
