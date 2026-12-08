@@ -10,11 +10,12 @@
 #include <cstring>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/structured_sparsity.hpp>
 #include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/structured_sparsity.hpp>
 
 #include "generation_primitives.hpp"
 #include "index_iteration.hpp"

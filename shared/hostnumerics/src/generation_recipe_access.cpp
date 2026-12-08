@@ -13,12 +13,13 @@
 #include <limits>
 #include <numeric>
 #include <optional>
-#include <roc/hostnumerics/generation.hpp>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/generation.hpp>
 
 #include "detail/generation_primitives.hpp"
 #include "detail/generation_values.hpp"

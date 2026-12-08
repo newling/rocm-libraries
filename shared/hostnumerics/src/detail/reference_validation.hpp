@@ -4,8 +4,9 @@
 #pragma once
 
 #include <cstddef>
-#include <roc/hostnumerics/tensor.hpp>
 #include <string_view>
+
+#include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics::detail {
 void requireRank(const Shape& shape, size_t rank, std::string_view operation, const char* name);

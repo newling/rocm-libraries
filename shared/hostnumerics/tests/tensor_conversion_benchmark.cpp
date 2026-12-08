@@ -7,9 +7,10 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <vector>
+
 #include <roc/hostnumerics/generation.hpp>
 #include <roc/hostnumerics/tensor.hpp>
-#include <vector>
 
 namespace {
 using Clock = std::chrono::steady_clock;

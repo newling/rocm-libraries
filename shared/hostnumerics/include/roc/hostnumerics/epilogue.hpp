@@ -4,11 +4,12 @@
 #pragma once
 
 #include <optional>
+#include <set>
+#include <vector>
+
 #include <roc/hostnumerics/operation_types.hpp>
 #include <roc/hostnumerics/permutation.hpp>
 #include <roc/hostnumerics/tensor.hpp>
-#include <set>
-#include <vector>
 
 namespace roc::hostnumerics {
 enum class ActivationApplication {

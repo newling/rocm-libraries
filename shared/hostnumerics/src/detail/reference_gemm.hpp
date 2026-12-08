@@ -7,11 +7,12 @@
 #include <complex>
 #include <cstddef>
 #include <optional>
-#include <roc/hostnumerics/gemm.hpp>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/gemm.hpp>
 
 #include "gemm_invocation.hpp"
 #include "layout_analysis.hpp"

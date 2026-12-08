@@ -4,9 +4,10 @@
 #pragma once
 
 #include <cstddef>
-#include <roc/hostnumerics/tensor.hpp>
 #include <span>
 #include <vector>
+
+#include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics::detail {
 // Canonical implementation plan for elementwise Tensor copies and conversions.

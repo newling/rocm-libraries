@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cmath>
+
 #include <roc/hostnumerics/scalar_storage.hpp>
 
 #include "prepared_scalar_storage.hpp"

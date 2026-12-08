@@ -10,12 +10,13 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/comparison.hpp>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/comparison.hpp>
 
 #include "layout_iteration.hpp"
 

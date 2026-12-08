@@ -9,10 +9,11 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
-#include <roc/hostnumerics/validation.hpp>
 #include <span>
 #include <stdexcept>
 #include <vector>
+
+#include <roc/hostnumerics/validation.hpp>
 
 namespace {
 using Clock = std::chrono::steady_clock;

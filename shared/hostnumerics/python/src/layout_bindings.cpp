@@ -5,9 +5,10 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#include <vector>
+
 #include <roc/hostnumerics/layout.hpp>
 #include <roc/hostnumerics/permutation.hpp>
-#include <vector>
 
 namespace nb = nanobind;
 using namespace nb::literals;

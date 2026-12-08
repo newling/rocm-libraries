@@ -6,10 +6,11 @@
 #include <cassert>
 #include <functional>
 #include <numeric>
-#include <roc/hostnumerics/layout.hpp>
 #include <set>
 #include <type_traits>
 #include <vector>
+
+#include <roc/hostnumerics/layout.hpp>
 
 namespace roc::hostnumerics::detail {
 inline std::vector<size_t> validatedIndexOrder(size_t rank, std::span<const size_t> order) {

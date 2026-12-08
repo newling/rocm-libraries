@@ -3,9 +3,10 @@
 
 #pragma once
 
-#include <roc/hostnumerics/gemm.hpp>
 #include <string>
 #include <utility>
+
+#include <roc/hostnumerics/gemm.hpp>
 
 #include "index_iteration.hpp"
 

@@ -10,14 +10,15 @@
 #include <iostream>
 #include <numeric>
 #include <optional>
-#include <roc/hostnumerics/comparison.hpp>
-#include <roc/hostnumerics/gemm.hpp>
-#include <roc/hostnumerics/sampling.hpp>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <roc/hostnumerics/comparison.hpp>
+#include <roc/hostnumerics/gemm.hpp>
+#include <roc/hostnumerics/sampling.hpp>
 
 #include "gemm_test_adapter.hpp"
 

@@ -4,9 +4,10 @@
 #pragma once
 
 #include <cstddef>
-#include <roc/hostnumerics/tensor.hpp>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics {
 enum class ReductionOperation {

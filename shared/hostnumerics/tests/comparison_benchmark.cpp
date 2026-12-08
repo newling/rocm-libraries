@@ -9,9 +9,10 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
-#include <roc/hostnumerics/comparison.hpp>
 #include <span>
 #include <vector>
+
+#include <roc/hostnumerics/comparison.hpp>
 
 namespace {
 using Clock = std::chrono::steady_clock;

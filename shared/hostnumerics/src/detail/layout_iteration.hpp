@@ -8,11 +8,12 @@
 #include <cstdint>
 #include <limits>
 #include <ranges>
-#include <roc/hostnumerics/layout.hpp>
 #include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/layout.hpp>
 
 #include "index_iteration.hpp"
 

@@ -4,11 +4,12 @@
 #pragma once
 
 #include <cstddef>
-#include <roc/hostnumerics/permutation.hpp>
-#include <roc/hostnumerics/shape.hpp>
 #include <stdexcept>
 #include <utility>
 #include <variant>
+
+#include <roc/hostnumerics/permutation.hpp>
+#include <roc/hostnumerics/shape.hpp>
 
 namespace roc::hostnumerics {
 // How an operation numbers the coordinates of a tensor whose rank it learns

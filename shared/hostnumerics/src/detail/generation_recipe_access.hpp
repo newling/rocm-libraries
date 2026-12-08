@@ -4,8 +4,9 @@
 #pragma once
 
 #include <cstddef>
-#include <roc/hostnumerics/generation.hpp>
 #include <span>
+
+#include <roc/hostnumerics/generation.hpp>
 
 #include "generation_values.hpp"
 

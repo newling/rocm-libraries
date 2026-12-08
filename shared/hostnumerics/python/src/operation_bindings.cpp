@@ -9,10 +9,11 @@
 
 #include <complex>
 #include <optional>
-#include <roc/hostnumerics/permutation.hpp>
-#include <roc/hostnumerics/validation.hpp>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/permutation.hpp>
+#include <roc/hostnumerics/validation.hpp>
 
 #include "bindings.hpp"
 

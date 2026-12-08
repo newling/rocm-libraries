@@ -6,10 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <roc/hostnumerics/structured_sparsity.hpp>
 #include <span>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/structured_sparsity.hpp>
 
 namespace roc::hostnumerics::detail {
 struct StructuredSparsityPlan {

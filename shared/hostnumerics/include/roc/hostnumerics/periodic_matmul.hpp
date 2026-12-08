@@ -4,12 +4,13 @@
 #pragma once
 
 #include <memory>
+#include <variant>
+
 #include <roc/hostnumerics/comparison.hpp>
 #include <roc/hostnumerics/epilogue.hpp>
 #include <roc/hostnumerics/gemm.hpp>
 #include <roc/hostnumerics/periodic_initialization.hpp>
 #include <roc/hostnumerics/verification.hpp>
-#include <variant>
 
 namespace roc::hostnumerics {
 struct PeriodicMatmulSegment {

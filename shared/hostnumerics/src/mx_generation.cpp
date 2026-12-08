@@ -9,10 +9,11 @@
 #include <cstring>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/mx.hpp>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/mx.hpp>
 
 #include "detail/checked_arithmetic.hpp"
 #include "detail/generation_primitives.hpp"

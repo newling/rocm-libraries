@@ -11,12 +11,13 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
-#include <roc/hostnumerics/generation.hpp>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
+
+#include <roc/hostnumerics/generation.hpp>
 
 #include "test_support.hpp"
 

@@ -5,9 +5,10 @@
 
 #include <bit>
 #include <cstdint>
+#include <stdexcept>
+
 #include <roc/hostnumerics/detail/small_float.hpp>
 #include <roc/hostnumerics/scalar_type.hpp>
-#include <stdexcept>
 
 namespace roc::hostnumerics::detail {
 // Small floating-point codecs for code that holds a ScalarType value at run time,

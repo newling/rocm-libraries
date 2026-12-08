@@ -6,12 +6,13 @@
 #include <complex>
 #include <cstring>
 #include <limits>
-#include <roc/hostnumerics/storage_size.hpp>
-#include <roc/hostnumerics/tensor.hpp>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
+
+#include <roc/hostnumerics/storage_size.hpp>
+#include <roc/hostnumerics/tensor.hpp>
 
 #include "detail/layout_analysis.hpp"
 #include "detail/layout_iteration.hpp"

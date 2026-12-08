@@ -3,8 +3,9 @@
 
 #pragma once
 
-#include <roc/hostnumerics/index_range.hpp>
 #include <variant>
+
+#include <roc/hostnumerics/index_range.hpp>
 
 namespace roc::hostnumerics {
 // Operation-specific option types describe numerical policy independently of

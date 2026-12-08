@@ -4,13 +4,14 @@
 #pragma once
 
 #include <cstddef>
-#include <roc/hostnumerics/expected.hpp>
-#include <roc/hostnumerics/layout.hpp>
-#include <roc/hostnumerics/scalar_type.hpp>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <variant>
+
+#include <roc/hostnumerics/expected.hpp>
+#include <roc/hostnumerics/layout.hpp>
+#include <roc/hostnumerics/scalar_type.hpp>
 
 namespace roc::hostnumerics {
 // Minimum backing bytes needed to reach the last element, including leading

@@ -8,10 +8,11 @@
 #include <complex>
 #include <cstdint>
 #include <optional>
-#include <roc/hostnumerics/epilogue.hpp>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+
+#include <roc/hostnumerics/epilogue.hpp>
 
 #include "layout_analysis.hpp"
 #include "reference_common.hpp"

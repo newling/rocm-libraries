@@ -12,13 +12,14 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/operation_types.hpp>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+
+#include <roc/hostnumerics/operation_types.hpp>
 
 namespace roc::hostnumerics::detail {
 template <typename T>

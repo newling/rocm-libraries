@@ -6,11 +6,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <roc/hostnumerics/index_order.hpp>
-#include <roc/hostnumerics/tensor.hpp>
 #include <utility>
 #include <variant>
 #include <vector>
+
+#include <roc/hostnumerics/index_order.hpp>
+#include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics {
 // Retains the same positions, each less than the group size, in every group.

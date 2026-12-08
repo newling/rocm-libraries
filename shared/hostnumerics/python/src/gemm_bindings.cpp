@@ -9,12 +9,13 @@
 
 #include <complex>
 #include <optional>
-#include <roc/hostnumerics/gemm.hpp>
-#include <roc/hostnumerics/permutation.hpp>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/gemm.hpp>
+#include <roc/hostnumerics/permutation.hpp>
 
 #include "bindings.hpp"
 namespace nb = nanobind;

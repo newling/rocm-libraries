@@ -6,11 +6,12 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
+#include <vector>
+
 #include <roc/hostnumerics/generation.hpp>
 #include <roc/hostnumerics/index_order.hpp>
 #include <roc/hostnumerics/permutation.hpp>
-#include <utility>
-#include <vector>
 
 #include "bindings.hpp"
 

@@ -6,13 +6,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <roc/hostnumerics/index_order.hpp>
-#include <roc/hostnumerics/permutation.hpp>
-#include <roc/hostnumerics/tensor.hpp>
 #include <span>
 #include <type_traits>
 #include <variant>
 #include <vector>
+
+#include <roc/hostnumerics/index_order.hpp>
+#include <roc/hostnumerics/permutation.hpp>
+#include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics {
 namespace detail {

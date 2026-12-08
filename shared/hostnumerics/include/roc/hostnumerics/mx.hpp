@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+
 #include <roc/hostnumerics/generation.hpp>
 
 namespace roc::hostnumerics {

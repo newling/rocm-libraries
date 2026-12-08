@@ -4,8 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
-#include <roc/hostnumerics/comparison.hpp>
 #include <span>
+
+#include <roc/hostnumerics/comparison.hpp>
 
 TEST(Package, Comparison) {
     using namespace roc::hostnumerics;

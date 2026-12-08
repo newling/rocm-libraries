@@ -5,11 +5,12 @@
 
 #include <complex>
 #include <cstddef>
-#include <roc/hostnumerics/tensor_operations.hpp>
 #include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/tensor_operations.hpp>
 
 #include "reference_common.hpp"
 

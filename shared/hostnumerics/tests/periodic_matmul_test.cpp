@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cmath>
+
 #include <roc/hostnumerics/generation.hpp>
 #include <roc/hostnumerics/periodic_matmul.hpp>
 

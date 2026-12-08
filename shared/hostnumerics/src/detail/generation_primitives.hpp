@@ -4,8 +4,9 @@
 #pragma once
 
 #include <cstdint>
-#include <roc/hostnumerics/detail/counter_random.hpp>
 #include <stdexcept>
+
+#include <roc/hostnumerics/detail/counter_random.hpp>
 
 namespace roc::hostnumerics::detail {
 template <bool Checked = true>

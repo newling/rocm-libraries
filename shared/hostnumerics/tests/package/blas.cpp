@@ -4,8 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
-#include <roc/hostnumerics/backends/blas.hpp>
 #include <span>
+
+#include <roc/hostnumerics/backends/blas.hpp>
 
 TEST(Package, Blas) {
     using namespace roc::hostnumerics;

@@ -3,10 +3,11 @@
 
 #include <array>
 #include <cstddef>
-#include <roc/hostnumerics/amd_gpu_layout/mx.hpp>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/amd_gpu_layout/mx.hpp>
 
 #include "detail/checked_arithmetic.hpp"
 

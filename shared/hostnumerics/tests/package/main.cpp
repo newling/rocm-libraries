@@ -4,8 +4,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
-#include <roc/hostnumerics/tensor.hpp>
 #include <span>
+
+#include <roc/hostnumerics/tensor.hpp>
 
 TEST(Package, Core) {
     using namespace roc::hostnumerics;

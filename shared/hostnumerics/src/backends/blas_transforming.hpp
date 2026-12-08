@@ -4,15 +4,15 @@
 #pragma once
 
 #include <cblas.h>
-
 #include <complex>
 #include <cstddef>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/backends/blas.hpp>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/backends/blas.hpp>
 
 #include "blas_direct.hpp"
 #include "detail/reference_gemm.hpp"

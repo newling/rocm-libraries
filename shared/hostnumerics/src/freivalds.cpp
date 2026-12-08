@@ -6,9 +6,10 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <utility>
+
 #include <roc/hostnumerics/freivalds.hpp>
 #include <roc/hostnumerics/tensor_operations.hpp>
-#include <utility>
 
 #include "detail/checked_arithmetic.hpp"
 #include "detail/exact_integer.hpp"

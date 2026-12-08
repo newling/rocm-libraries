@@ -10,11 +10,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <roc/hostnumerics/generation.hpp>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
+
+#include <roc/hostnumerics/generation.hpp>
 
 #include "detail/generation_primitives.hpp"
 #include "detail/small_float_dispatch.hpp"

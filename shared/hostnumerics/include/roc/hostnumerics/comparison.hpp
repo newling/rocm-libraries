@@ -7,13 +7,14 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/operation_types.hpp>
-#include <roc/hostnumerics/permutation.hpp>
-#include <roc/hostnumerics/tensor.hpp>
 #include <set>
 #include <span>
 #include <string>
 #include <vector>
+
+#include <roc/hostnumerics/operation_types.hpp>
+#include <roc/hostnumerics/permutation.hpp>
+#include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics {
 enum class UlpComparisonMode {

@@ -7,12 +7,13 @@
 #include <complex>
 #include <cstdint>
 #include <limits>
-#include <roc/hostnumerics/backends/blas.hpp>
-#include <roc/hostnumerics/comparison.hpp>
 #include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/backends/blas.hpp>
+#include <roc/hostnumerics/comparison.hpp>
 
 #include "gemm_test_adapter.hpp"
 #include "test_support.hpp"

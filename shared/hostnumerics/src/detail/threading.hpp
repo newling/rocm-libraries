@@ -12,9 +12,10 @@
 #include <cstdlib>
 #include <exception>
 #include <limits>
-#include <roc/hostnumerics/tensor.hpp>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/tensor.hpp>
 
 #include "layout_analysis.hpp"
 #include "tensor_storage.hpp"

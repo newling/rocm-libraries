@@ -5,9 +5,10 @@
 
 #include <array>
 #include <complex>
+#include <vector>
+
 #include <roc/hostnumerics/reshape_permutation.hpp>
 #include <roc/hostnumerics/tensor.hpp>
-#include <vector>
 
 #ifdef _OPENMP
 #error "The installed Core target must not export OpenMP compile flags."

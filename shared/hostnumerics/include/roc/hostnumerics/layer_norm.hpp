@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <optional>
+
 #include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics {

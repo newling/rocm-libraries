@@ -5,7 +5,6 @@
 
 #include <gtest/gtest.h>
 
-#include <roc/hostnumerics/scalar_storage.hpp>
 #include <source_location>
 #include <stdexcept>
 #include <string>

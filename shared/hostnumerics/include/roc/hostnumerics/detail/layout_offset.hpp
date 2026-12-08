@@ -8,9 +8,10 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/expected.hpp>
 #include <span>
 #include <string>
+
+#include <roc/hostnumerics/expected.hpp>
 
 namespace roc::hostnumerics::detail {
 enum class LayoutError {

@@ -10,10 +10,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <roc/hostnumerics/mx.hpp>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/mx.hpp>
 
 #include "test_support.hpp"
 

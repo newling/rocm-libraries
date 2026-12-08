@@ -8,12 +8,13 @@
 #include <iomanip>
 #include <iostream>
 #include <numeric>
-#include <roc/hostnumerics/generation.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/generation.hpp>
 
 namespace {
 using Clock = std::chrono::steady_clock;

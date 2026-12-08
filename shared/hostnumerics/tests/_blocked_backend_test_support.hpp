@@ -10,11 +10,12 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/comparison.hpp>
-#include <roc/hostnumerics/gemm.hpp>
 #include <span>
 #include <stdexcept>
 #include <vector>
+
+#include <roc/hostnumerics/comparison.hpp>
+#include <roc/hostnumerics/gemm.hpp>
 
 #include "gemm_test_adapter.hpp"
 #include "test_support.hpp"

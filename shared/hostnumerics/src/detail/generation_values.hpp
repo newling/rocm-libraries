@@ -5,8 +5,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <roc/hostnumerics/generation.hpp>
 #include <span>
+
+#include <roc/hostnumerics/generation.hpp>
 
 #include "generation_primitives.hpp"
 

@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <iterator>
+
 #include <roc/hostnumerics/scalar_storage.hpp>
 
 #include "detail/checked_arithmetic.hpp"

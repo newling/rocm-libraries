@@ -3,10 +3,11 @@
 
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include <roc/hostnumerics/generation.hpp>
 #include <roc/hostnumerics/reduction.hpp>
 #include <roc/hostnumerics/tensor_operations.hpp>
-#include <vector>
 
 #include "detail/generation_values.hpp"
 #include "detail/layout_iteration.hpp"

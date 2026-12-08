@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 #include <cmath>
-#include <roc/hostnumerics/mx.hpp>
 #include <stdexcept>
 #include <utility>
+
+#include <roc/hostnumerics/mx.hpp>
 
 namespace roc::hostnumerics {
 MxDataGeneration::MxDataGeneration(GenerationRecipe recipe, MxDataQuantization quantization,

@@ -13,11 +13,12 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <roc/hostnumerics/validation.hpp>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/validation.hpp>
 
 #include "test_support.hpp"
 

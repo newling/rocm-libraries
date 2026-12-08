@@ -8,10 +8,11 @@
 
 #include <cstddef>
 #include <optional>
-#include <roc/hostnumerics/comparison.hpp>
-#include <roc/hostnumerics/permutation.hpp>
 #include <span>
 #include <vector>
+
+#include <roc/hostnumerics/comparison.hpp>
+#include <roc/hostnumerics/permutation.hpp>
 
 #include "bindings.hpp"
 

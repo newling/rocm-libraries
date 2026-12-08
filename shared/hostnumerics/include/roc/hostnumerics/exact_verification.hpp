@@ -4,9 +4,10 @@
 #pragma once
 
 #include <optional>
+#include <variant>
+
 #include <roc/hostnumerics/comparison.hpp>
 #include <roc/hostnumerics/verification.hpp>
-#include <variant>
 
 namespace roc::hostnumerics {
 struct ExactVerification {

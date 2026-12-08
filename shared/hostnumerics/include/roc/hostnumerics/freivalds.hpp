@@ -8,12 +8,13 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <roc/hostnumerics/epilogue.hpp>
-#include <roc/hostnumerics/gemm.hpp>
-#include <roc/hostnumerics/verification.hpp>
 #include <string>
 #include <variant>
 #include <vector>
+
+#include <roc/hostnumerics/epilogue.hpp>
+#include <roc/hostnumerics/gemm.hpp>
+#include <roc/hostnumerics/verification.hpp>
 
 namespace roc::hostnumerics {
 inline constexpr uint64_t freivaldsModulus = (uint64_t{1} << 61) - 1;

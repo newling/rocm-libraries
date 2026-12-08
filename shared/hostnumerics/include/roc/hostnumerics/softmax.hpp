@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+
 #include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics {

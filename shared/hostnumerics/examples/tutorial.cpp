@@ -8,6 +8,10 @@
 #include <array>
 #include <complex>
 #include <iostream>
+#include <span>
+#include <stdexcept>
+#include <string>
+
 #include <roc/hostnumerics/comparison.hpp>
 #include <roc/hostnumerics/gemm.hpp>
 #include <roc/hostnumerics/generation.hpp>
@@ -17,9 +21,6 @@
 #include <roc/hostnumerics/softmax.hpp>
 #include <roc/hostnumerics/structured_sparsity.hpp>
 #include <roc/hostnumerics/tensor_operations.hpp>
-#include <span>
-#include <stdexcept>
-#include <string>
 
 namespace {
 using namespace roc::hostnumerics;

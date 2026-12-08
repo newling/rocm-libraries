@@ -7,10 +7,11 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
-#include <roc/hostnumerics/reduction.hpp>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/reduction.hpp>
 
 #include "index_iteration.hpp"
 #include "reference_common.hpp"

@@ -7,10 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <roc/hostnumerics/scalar_storage.hpp>
-#include <roc/hostnumerics/tensor.hpp>
 #include <span>
 #include <type_traits>
+
+#include <roc/hostnumerics/scalar_storage.hpp>
+#include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics::detail {
 // Internal codecs for offsets in a Tensor whose constructor has validated the

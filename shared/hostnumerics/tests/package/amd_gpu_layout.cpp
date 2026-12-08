@@ -7,9 +7,10 @@
 #include <array>
 #include <cstdint>
 #include <numeric>
+#include <vector>
+
 #include <roc/hostnumerics/amd_gpu_layout/mx.hpp>
 #include <roc/hostnumerics/reshape_permutation.hpp>
-#include <vector>
 
 #ifdef _OPENMP
 #error "The installed AMDGPULayout target must not export OpenMP compile flags."

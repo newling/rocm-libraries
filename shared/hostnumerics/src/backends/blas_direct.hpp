@@ -3,20 +3,20 @@
 
 #pragma once
 
-#include <cblas.h>
-
 #include <algorithm>
+#include <cblas.h>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/backends/blas.hpp>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/backends/blas.hpp>
 
 #include "detail/reference_gemm.hpp"
 

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cmath>
+
 #include <roc/hostnumerics/freivalds.hpp>
 #include <roc/hostnumerics/generation.hpp>
 

@@ -13,14 +13,15 @@
 #include <cstring>
 #include <limits>
 #include <optional>
-#include <roc/hostnumerics/operation_types.hpp>
-#include <roc/hostnumerics/tensor.hpp>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+
+#include <roc/hostnumerics/operation_types.hpp>
+#include <roc/hostnumerics/tensor.hpp>
 
 #include "index_iteration.hpp"
 #include "layout_analysis.hpp"

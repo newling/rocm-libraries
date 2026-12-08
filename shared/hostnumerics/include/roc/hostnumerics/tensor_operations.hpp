@@ -4,12 +4,13 @@
 #pragma once
 
 #include <optional>
-#include <roc/hostnumerics/operation_types.hpp>
-#include <roc/hostnumerics/permutation.hpp>
-#include <roc/hostnumerics/tensor.hpp>
 #include <set>
 #include <type_traits>
 #include <utility>
+
+#include <roc/hostnumerics/operation_types.hpp>
+#include <roc/hostnumerics/permutation.hpp>
+#include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics {
 // NumPy-style elementwise arithmetic. Inputs use trailing-axis

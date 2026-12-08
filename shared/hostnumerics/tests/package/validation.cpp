@@ -6,6 +6,9 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <span>
+#include <utility>
+
 #include <roc/hostnumerics/epilogue.hpp>
 #include <roc/hostnumerics/gemm.hpp>
 #include <roc/hostnumerics/generation.hpp>
@@ -14,8 +17,6 @@
 #include <roc/hostnumerics/softmax.hpp>
 #include <roc/hostnumerics/structured_sparsity.hpp>
 #include <roc/hostnumerics/tensor_operations.hpp>
-#include <span>
-#include <utility>
 
 TEST(Package, NamedActivations) {
     using namespace roc::hostnumerics;

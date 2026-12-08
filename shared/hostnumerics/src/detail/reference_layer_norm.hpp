@@ -7,10 +7,11 @@
 #include <cmath>
 #include <cstddef>
 #include <optional>
-#include <roc/hostnumerics/layer_norm.hpp>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/layer_norm.hpp>
 
 #include "index_iteration.hpp"
 #include "reference_common.hpp"

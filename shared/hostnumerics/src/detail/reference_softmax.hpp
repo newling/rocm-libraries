@@ -6,10 +6,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <roc/hostnumerics/softmax.hpp>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/softmax.hpp>
 
 #include "index_iteration.hpp"
 #include "reference_common.hpp"

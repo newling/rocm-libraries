@@ -5,9 +5,10 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
-#include <roc/hostnumerics/periodic_matmul.hpp>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/periodic_matmul.hpp>
 
 #include "detail/checked_arithmetic.hpp"
 #include "detail/runtime_tensor_io.hpp"
