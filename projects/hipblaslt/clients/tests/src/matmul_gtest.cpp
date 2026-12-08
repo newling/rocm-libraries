@@ -554,7 +554,8 @@ namespace
         arg.stride_c[0] = arg.stride_d[0] = arg.stride_e[0] = 1000 * 1000;
         arg.alpha                                           = 1;
         arg.beta                                            = 0;
-        arg.initialization                                  = hipblaslt_initialization::hpl;
+        // With the normal fill, summation-order differences survive rounding to BF16 in both directions.
+        arg.initialization                                  = hipblaslt_initialization::norm_dist;
         arg.uniform_summation_order                         = 0;
         arg.uniform_check                                   = direction;
         arg.algo_method                                     = 1;
