@@ -365,18 +365,9 @@ Tensor Tensor::copyWithZeroPadding(Shape shape) const {
     }
 
     Tensor result(type(), std::move(shape));
-    const uint16_t bits = scalarTypeInfo(type()).storageBits;
-    this->shape().forEachCoordinateLastDimensionFastest(
-        IndexRange::all(this->shape().elementCount()),
-        [&](size_t, std::span<const size_t> indices) {
-            detail::preparedCopyBitRange(
-                rawEncodedBackingStorage(),
-                detail::preparedBitOffset(type(), detail::preparedElementOffset(layout(), indices)),
-                result.rawEncodedBackingStorage(),
-                detail::preparedBitOffset(type(),
-                                          detail::preparedElementOffset(result.layout(), indices)),
-                bits);
-        });
+    const auto unpadded =
+        result.shareStorageWithLayout(Layout(this->shape(), result.layout().strides(), 0));
+    unpadded.copyLogicalElementsFrom(*this);
     return result;
 }
 
@@ -384,26 +375,11 @@ Tensor Tensor::copyWithPermutedDimensions(const Permutation& permutation) const 
     if (permutation.size() != shape().rank())
         throw std::runtime_error("Tensor permutation rank does not match the tensor.");
 
-    Tensor result(type(), Shape(permutation.apply(shape().dimensions())));
-    std::vector<size_t> destinationIndices(shape().rank(), 0);
-    const uint16_t bits = scalarTypeInfo(type()).storageBits;
-    shape().forEachCoordinateLastDimensionFastest(
-        IndexRange::all(shape().elementCount()),
-        [&](size_t, std::span<const size_t> sourceIndices) {
-            for (size_t destinationDimension = 0; destinationDimension < shape().rank();
-                 ++destinationDimension)
-                destinationIndices[destinationDimension] =
-                    sourceIndices[permutation[destinationDimension]];
-
-            detail::preparedCopyBitRange(
-                rawEncodedBackingStorage(),
-                detail::preparedBitOffset(type(),
-                                          detail::preparedElementOffset(layout(), sourceIndices)),
-                result.rawEncodedBackingStorage(),
-                detail::preparedBitOffset(
-                    type(), detail::preparedElementOffset(result.layout(), destinationIndices)),
-                bits);
-        });
+    const auto permuted =
+        shareStorageWithLayout(Layout(Shape(permutation.apply(shape().dimensions())),
+                                      permutation.apply(layout().strides()), layout().offset()));
+    Tensor result(type(), permuted.shape());
+    result.copyLogicalElementsFrom(permuted);
     return result;
 }
 
