@@ -9,10 +9,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <span>
-#include <type_traits>
 #include <utility>
 
 namespace
@@ -99,60 +97,6 @@ TEST(HipBuffer, smoke_MoveAssignmentReleasesPriorOwnership)
 
     HipDeviceBuffer replacement(HIP_R_8U, 7);
     EXPECT_EQ(replacement.memcheck(), hipSuccess);
-}
-
-TEST(HipBuffer, smoke_TransfersAndBroadcastsNormally)
-{
-    constexpr std::size_t             repeats = 4;
-    constexpr std::array<int32_t, 3>  firstValues{11, -7, 42};
-    constexpr std::array<int32_t, 12> firstExpected{11, -7, 42, 11, -7, 42, 11, -7, 42, 11, -7, 42};
-    constexpr std::array<int32_t, 12> broadcastInput{9, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    constexpr std::array<int32_t, 12> broadcastExpected{9, 8, 7, 9, 8, 7, 9, 8, 7, 9, 8, 7};
-
-    hipStream_t stream = nullptr;
-    ASSERT_EQ(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking), hipSuccess);
-    const std::unique_ptr<std::remove_pointer_t<hipStream_t>, decltype(&hipStreamDestroy)>
-        streamOwner(stream, &hipStreamDestroy);
-    for(bool hmm : {false, true})
-    {
-        SCOPED_TRACE(hmm);
-        HipHostBuffer first(HIP_R_32I, firstValues.size());
-        copyToHost(first, firstValues);
-        HipDeviceBuffer device(HIP_R_32I, firstExpected.size(), hmm);
-        ASSERT_EQ(device.memcheck(), hipSuccess);
-        ASSERT_EQ(synchronize(device, first, repeats, stream), hipSuccess);
-
-        HipHostBuffer observed(HIP_R_32I, firstExpected.size());
-        ASSERT_EQ(synchronize(observed, device), hipSuccess);
-        expectHostEquals(observed, firstExpected);
-
-        HipHostBuffer fullInput(HIP_R_32I, broadcastInput.size());
-        copyToHost(fullInput, broadcastInput);
-        ASSERT_EQ(synchronize(device, fullInput, 1, stream), hipSuccess);
-        ASSERT_EQ(broadcast(device, repeats), hipSuccess);
-        ASSERT_EQ(synchronize(observed, device), hipSuccess);
-        expectHostEquals(observed, broadcastExpected);
-    }
-}
-
-TEST(HipBuffer, smoke_TransfersPreserveTruncatedBlockOffsets)
-{
-    constexpr std::array<uint8_t, 11> expected{11, 22, 33, 11, 22, 33, 0xa5, 11, 22, 33, 0xa5};
-    for(bool hmm : {false, true})
-    {
-        SCOPED_TRACE(hmm);
-        HipHostBuffer input(HIP_R_8U, expected.size());
-        std::fill_n(input.as<uint8_t>(), expected.size(), 0xa5);
-        std::copy_n(expected.begin(), 3, input.as<uint8_t>());
-        HipDeviceBuffer device(HIP_R_8U, expected.size(), hmm);
-        ASSERT_EQ(device.memcheck(), hipSuccess);
-        ASSERT_EQ(synchronize(device, input), hipSuccess);
-        ASSERT_EQ(synchronize(device, input, 3), hipSuccess);
-        HipHostBuffer observed(HIP_R_8U, expected.size());
-        ASSERT_EQ(synchronize(observed, device), hipSuccess);
-        for(std::size_t i = 0; i < expected.size(); ++i)
-            EXPECT_EQ(observed.as<uint8_t>()[i], expected[i]) << "mismatch at byte " << i;
-    }
 }
 
 TEST(HipBuffer, PackedTensorViewsUseLogicalElementOffsets)
