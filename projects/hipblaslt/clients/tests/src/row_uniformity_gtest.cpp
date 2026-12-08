@@ -479,6 +479,79 @@ namespace
         return generate(ScalarType::Float8E4M3, Shape{elementCount}, recipe);
     }
 
+    bool hasOrderSensitiveColumn(const Problem&                   problem,
+                                 const roc::hostnumerics::Tensor& aVector,
+                                 const roc::hostnumerics::Tensor& b)
+    {
+        for(int64_t col = 0; col < problem.n; ++col)
+        {
+            const size_t columnOffset = static_cast<size_t>(col * problem.k);
+            auto         product      = [&](int64_t idx) {
+                const size_t k = static_cast<size_t>(idx);
+                return aVector.loadAs<float>({k}, truncateAndWrap)
+                       * b.loadAs<float>({columnOffset + k}, truncateAndWrap);
+            };
+
+            float forward = 0.0f;
+            for(int64_t idx = 0; idx < problem.k; ++idx)
+                forward += product(idx);
+
+            float reverse = 0.0f;
+            for(int64_t idx = problem.k - 1; idx >= 0; --idx)
+                reverse += product(idx);
+
+            if(problem.dType == HIP_R_32F)
+            {
+                if(std::memcmp(&forward, &reverse, sizeof(float)) != 0)
+                    return true;
+                continue;
+            }
+
+            // The skinny kernels also split K over 64 lanes. Compare all three
+            // orders after rounding to the 16-bit output type.
+            float strided = 0.0f;
+            for(int64_t lane = 0; lane < 64; ++lane)
+            {
+                float part = 0.0f;
+                for(int64_t idx = lane; idx < problem.k; idx += 64)
+                    part += product(idx);
+                strided += part;
+            }
+            const std::array<float, 3> sums{forward, reverse, strided};
+            const auto                 held = roc::hostnumerics::Tensor::copyValuesWithConversion(
+                hostnumericsOperandType(problem.dType),
+                roc::hostnumerics::Shape{sums.size()},
+                std::span<const float>(sums),
+                truncateAndWrap);
+            const auto bytes = held.rawEncodedBackingStorage();
+            const auto size  = encodedElementBytes(problem.dType);
+            if(std::memcmp(bytes.data(), bytes.data() + size, size) != 0
+               || std::memcmp(bytes.data(), bytes.data() + 2 * size, size) != 0)
+                return true;
+        }
+        return false;
+    }
+
+    TEST(RowUniformityData_pre_checkin, LaterColumnCanExposeSummationOrder)
+    {
+        using namespace roc::hostnumerics;
+        Problem                    problem{1, 2, 3};
+        const std::array<float, 3> ones{1, 1, 1};
+        const auto                 a = Tensor::copyNativeStorage(std::span<const float>(ones));
+        const std::array<float, 6> values{1, 1, 1, 0x1p25f, -0x1p25f, 1};
+
+        // The first column sums to three in any order. The second sums to one
+        // forwards and zero backwards. Both results are representable in BF16.
+        for(const auto dType : {HIP_R_32F, HIP_R_16BF})
+        {
+            problem.dType = dType;
+            auto b        = Tensor::copyNativeStorage(std::span<const float>(values));
+            EXPECT_TRUE(hasOrderSensitiveColumn(problem, a, b));
+            b.storeFrom({5}, 0.0f, truncateAndWrap);
+            EXPECT_FALSE(hasOrderSensitiveColumn(problem, a, b));
+        }
+    }
+
     TEST(RowUniformityData_pre_checkin, SharedGenerationAndTensorCodecDefineOperands)
     {
         constexpr size_t   elementCount = 4096;
@@ -505,17 +578,7 @@ namespace
                 = decoded.copyConvertedTo(hostnumericsOperandType(type), truncateAndWrap);
             EXPECT_TRUE(sameStorage(a, roundTrip));
 
-            float forward = 0.0f;
-            for(size_t index = 0; index < elementCount; ++index)
-                forward += a.loadAs<float>({index}, truncateAndWrap)
-                           * b.loadAs<float>({index}, truncateAndWrap);
-
-            float reverse = 0.0f;
-            for(size_t index = elementCount; index > 0; --index)
-                reverse += a.loadAs<float>({index - 1}, truncateAndWrap)
-                           * b.loadAs<float>({index - 1}, truncateAndWrap);
-
-            EXPECT_NE(std::memcmp(&forward, &reverse, sizeof(float)), 0)
+            EXPECT_TRUE(hasOrderSensitiveColumn({1, 1, elementCount}, a, b))
                 << "The generated " << roc::hostnumerics::scalarTypeName(a.type())
                 << " sample does not expose summation-order changes";
         };
@@ -725,48 +788,9 @@ namespace
             return true;
         }
 
-        // The fill only means something if fp32 summation of this data actually
-        // depends on the order, as D holds it; otherwise every assertion below is
-        // vacuous.
         bool referenceOrderMatters() const
         {
-            auto product = [&](int64_t idx) {
-                return m_aVector.loadAs<float>({static_cast<size_t>(idx)}, truncateAndWrap)
-                       * m_hostB.loadAs<float>({static_cast<size_t>(idx)}, truncateAndWrap);
-            };
-
-            float forward = 0.0f;
-            for(int64_t idx = 0; idx < m_problem.k; ++idx)
-                forward += product(idx);
-
-            float reverse = 0.0f;
-            for(int64_t idx = m_problem.k - 1; idx >= 0; --idx)
-                reverse += product(idx);
-
-            if(m_problem.dType == HIP_R_32F)
-                return std::memcmp(&forward, &reverse, sizeof(float)) != 0;
-
-            // A 16-bit D must still tell some orders apart once rounded to it:
-            // these two, or K split over 64 lanes, as the skinny kernels split it.
-            float strided = 0.0f;
-            for(int64_t lane = 0; lane < 64; ++lane)
-            {
-                float part = 0.0f;
-                for(int64_t idx = lane; idx < m_problem.k; idx += 64)
-                    part += product(idx);
-                strided += part;
-            }
-            const std::array<float, 3> sums{forward, reverse, strided};
-            roc::hostnumerics::Tensor  held(hostnumericsOperandType(m_problem.dType),
-                                           roc::hostnumerics::Shape{sums.size()});
-            roc::hostnumerics::generate(
-                held,
-                [&](std::span<const size_t> index) { return sums[index[0]]; },
-                truncateAndWrap);
-            const auto bytes = held.rawEncodedBackingStorage();
-            const auto size  = encodedElementBytes(m_problem.dType);
-            return std::memcmp(bytes.data(), bytes.data() + size, size) != 0
-                   || std::memcmp(bytes.data(), bytes.data() + 2 * size, size) != 0;
+            return hasOrderSensitiveColumn(m_problem, m_aVector, m_hostB);
         }
 
         std::vector<hipblasLtMatmulHeuristicResult_t> candidateAlgos(
@@ -1248,8 +1272,8 @@ namespace
                 return;
 
             ASSERT_TRUE(harness.referenceOrderMatters())
-                << "Forward and reverse fp32 reference dot products are bitwise equal, so the "
-                   "fill is degenerate and this test cannot detect a summation-order change";
+                << "Every column has the same reference result in D across the tested summation "
+                   "orders";
         }
 
         void checkRowUniformity(const Problem& problem)
