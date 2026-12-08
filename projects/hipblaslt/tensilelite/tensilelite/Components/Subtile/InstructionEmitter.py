@@ -16,6 +16,7 @@ from .SubtileGREmit import (
 from .SubtileLREmit import (
     emitSingleDsRead, localReadLDSBufferSwap,
 )
+from .SubtileLsu import lsuEnabled
 from .SubtileScaleEmit import (
     globalReadDoScaleSubtile, globalReadScalePtrUpdates,
 )
@@ -651,6 +652,13 @@ class InstructionEmitter:
         dividerFortidInK = MI_M
         return numMIInUnroll, dividerFortidInK
 
+    def _tail_mask_k_bound(self):
+        # All LSU groups must reach the same barriers, so their shared loop
+        # counter can exceed the valid K left in a later group's operands.
+        if lsuEnabled(self.kernel):
+            return sgpr("LSUTailLoopOffset")
+        return sgpr(self.writer.loopCounterName(self.kernel, self.writer.states.unrollIdx))
+
     def emit_mask_k_init(self):
         """Stage the per-subIterK invariants for emit_mask_k.
 
@@ -681,15 +689,14 @@ class InstructionEmitter:
         # laneK_0 and diff = rem - laneK_0 are shared across all subIterK.
         workKVgpr = writer.vgprPool.checkOut(1, "tail_workK")
         self._tail_vDiff = writer.vgprPool.checkOut(1, "tail_vDiff")
-        loopCounterName = writer.loopCounterName(
-            self.kernel, writer.states.unrollIdx)
+        remainingK = self._tail_mask_k_bound()
         module.add(VLShiftLeftB32(
             dst=vgpr(workKVgpr), shiftHex=mulLog2, src=vgpr(kReg),
             comment=f"laneK_0 = tail_kReg << {mulLog2} (tail_kReg * {numMIInUnroll})"))
         writer.vgprPool.checkIn(kReg)
         module.add(VSubI32(
             dst=vgpr(self._tail_vDiff),
-            src0=sgpr(loopCounterName), src1=vgpr(workKVgpr),
+            src0=remainingK, src1=vgpr(workKVgpr),
             comment="diff = rem - laneK_0 (shared across all subIterK)"))
         writer.vgprPool.checkIn(workKVgpr)
 
@@ -716,7 +723,7 @@ class InstructionEmitter:
             vDLaneRem = writer.vgprPool.checkOut(1, "tail_vDLaneRem")
             module.add(VAndB32(
                 dst=vgpr(vDLaneRem),
-                src0=sgpr(loopCounterName), src1=numMIInUnroll - 1,
+                src0=remainingK, src1=numMIInUnroll - 1,
                 comment=f"d = rem % {numMIInUnroll} (boundary-mask pattern depends only on this)"))
             self._tail_boundaryMask = [
                 writer.vgprPool.checkOut(1, f"tail_boundaryMask{i}")
@@ -860,8 +867,7 @@ class InstructionEmitter:
                 # The MX scale lane starts at 32*g. Adding rem to its existing
                 # difference gives 2*(rem - 16*g), reused for both data spans.
                 diff = writer.vgprPool.checkOut(1, "tail_fp8DataDiff")
-                counter = writer.loopCounterName(kernel, writer.states.unrollIdx)
-                module.add(VAddU32(dst=vgpr(diff), src0=sgpr(counter), src1=vgpr(self._tail_vDiff),
+                module.add(VAddU32(dst=vgpr(diff), src0=self._tail_mask_k_bound(), src1=vgpr(self._tail_vDiff),
                                    comment="2 * (rem - FP8 lane's first K)"))
                 for span in range(layout.vgprs // regsPerSpan):
                     bound = 2 * (kBaseConst + span * spanK * layout.kGroups)
