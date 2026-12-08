@@ -1981,22 +1981,14 @@ TEST(HostNumericsInitialization_pre_checkin, integer_exact_mx_swizzled_reference
                                              hipblaslt_initialization::integer_exact,
                                              17,
                                              isA ? MatrixRole::A : MatrixRole::B);
-                        const auto scalesForDevice
-                            = layout == MxScaleStorageLayout::Tile32x8 && !kMajor
-                                  ? generated.scales.copyWithPermutedDimensions(
-                                      roc::hostnumerics::Permutation{1, 0})
-                                  : generated.scales;
-                        const std::array<size_t, 2> scaleShape{scalesForDevice.shape()[0],
-                                                               scalesForDevice.shape()[1]};
+                        const std::array<size_t, 2> scaleShape{mn, blocks};
                         const auto                  plan
                             = layout == MxScaleStorageLayout::Tile32x8
                                   ? amd_gpu_layout::MxScaleStoragePlan::tile32x8(scaleShape)
                                   : amd_gpu_layout::MxScaleStoragePlan::fastDimensionTiles(
                                       scaleShape, 4);
-                        const auto scale = amd_gpu_layout::copyMxScaleStorageToPhysicalLayout(
-                            scalesForDevice.rawEncodedBackingStorage().data(),
-                            scalesForDevice.rawEncodedBackingStorage().size(),
-                            plan);
+                        const auto scale
+                            = mxScaleBytesForDevice(generated, kMajor ? 0 : 1, plan, layout);
                         const auto data = generated.data.rawEncodedBackingStorage();
                         const auto ref  = generated.dequantize();
                         ASSERT_EQ(ref.shape().elementCount(), rows * cols);
@@ -2008,11 +2000,7 @@ TEST(HostNumericsInitialization_pre_checkin, integer_exact_mx_swizzled_reference
                             size_t       si;
                             if(layout == MxScaleStorageLayout::FastDimensionTiles)
                             {
-                                const size_t fast    = kMajor ? blocks : mn;
-                                const size_t slow    = kMajor ? mn : blocks;
-                                const size_t natural = kMajor ? m * blocks + block : block * mn + m;
-                                const size_t f = natural % fast, s = natural / fast;
-                                si = (f / 4) * slow * 4 + s * 4 + f % 4;
+                                si = (block / 4) * mn * 4 + m * 4 + block % 4;
                             }
                             else
                             {

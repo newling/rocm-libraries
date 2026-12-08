@@ -104,7 +104,7 @@ namespace hipblaslt::hostnumerics
                                                        std::string_view         archName);
 
     // Returns the scale bytes a kernel reads for generated MX data. blockAxis is the
-    // data axis that generateMxData blocked. Tile32x8 and Tile128x4 take the natural
+    // data axis that generateMxData blocked. The device tile layouts take the natural
     // scales as [MN, K blocks], so scales blocked along axis 1 are transposed first.
     // The plan's natural shape must match the oriented scales. Tile128x4 applies the
     // plan, which must be natural, and then shuffles the bytes into 128-row by

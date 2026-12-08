@@ -824,15 +824,6 @@ void testing_matmul(Arguments arg)
         if(isBlockScaling(arg.scaleB) && arg.swizzle_b
            && problem.b.leadingDimension() != problem.b.rows())
             throw std::runtime_error("Swizzled MX operand B requires ldb equal to the rows stored");
-        const bool kAlongColumns
-            = (arg.scaleA == hipblaslt_scaling_format::Block_32_UE8M0_32_8_EXT
-               && transA == HIPBLAS_OP_N)
-              || (arg.scaleB == hipblaslt_scaling_format::Block_32_UE8M0_32_8_EXT
-                  && transB != HIPBLAS_OP_N);
-        if(kAlongColumns && problem.k % 32 != 0)
-            throw std::runtime_error(
-                "GFX950 scales with K along the columns require K to be a multiple of 32, got "
-                + std::to_string(problem.k));
     }
 
     if(arg.validation_inject >= 0

@@ -5,6 +5,7 @@
 // product-independent HostNumerics tensor generation recipes.
 
 #include <TensileLite/Client/hostnumerics/MafInitialization.hpp>
+#include <TensileLite/Client/hostnumerics/MxOperand.hpp>
 #include <hipblaslt/hostnumerics/HipblasltDataInitialization.hpp>
 
 #include "mx_tile128x4.hpp"
@@ -618,6 +619,22 @@ namespace hipblaslt::hostnumerics
             throw std::runtime_error("hipBLASLt MX generation requires a rank-two shape.");
         if(leadingDimension > static_cast<uint64_t>(std::numeric_limits<ptrdiff_t>::max()))
             throw std::runtime_error("hipBLASLt MX leading dimension exceeds ptrdiff_t.");
+        if(leadingDimension < shape[0])
+            throw std::invalid_argument("Invalid MX leading dimension.");
+        if(blockAxis == 1 && initialization != hipblaslt_initialization::maf1_0)
+        {
+            auto canonical = generateMxData(dataType,
+                                            scaleType,
+                                            {shape[1], shape[0]},
+                                            shape[1],
+                                            0,
+                                            blockSize,
+                                            initialization,
+                                            seed,
+                                            role,
+                                            batchIndex);
+            return storeMxWithKAlongColumns(canonical, static_cast<ptrdiff_t>(leadingDimension));
+        }
         const ScalarType hostDataType = scalarType(dataType);
         const ScalarType hostScaleType
             = scaleType == HIP_R_8F_E4M3 ? ScalarType::E4M3 : scalarType(scaleType);
@@ -692,9 +709,8 @@ namespace hipblaslt::hostnumerics
                               const ::roc::hostnumerics::amd_gpu_layout::MxScaleStoragePlan& plan,
                               MxScaleStorageLayout                                           layout)
     {
-        const bool kBlocksFast
-            = layout == MxScaleStorageLayout::Tile32x8 || layout == MxScaleStorageLayout::Tile128x4;
-        Tensor scales = generated.scales;
+        const bool kBlocksFast = layout != MxScaleStorageLayout::Natural;
+        Tensor     scales      = generated.scales;
         if(kBlocksFast && blockAxis == 1)
             scales
                 = generated.scales.copyWithPermutedDimensions(roc::hostnumerics::Permutation{1, 0});

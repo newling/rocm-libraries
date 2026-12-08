@@ -1932,6 +1932,15 @@ namespace
         {
             return m_vdata[tensor].pristine.begin()->second.initDescriptor[0];
         }
+        void useGfx1250ScaleLayout()
+        {
+            m_mxScaleLayout = hipblaslt::hostnumerics::MxScaleStorageLayout::FastDimensionTiles;
+        }
+        using DataInitialization::initializeCPUInputs;
+        InitMode initOf(int tensor) const
+        {
+            return m_vdata[tensor].init;
+        }
         void useGfx950ScaleLayout()
         {
             // Exercise the host layout code on any HIP device; no gfx950 kernel is launched.
@@ -1962,6 +1971,23 @@ namespace
                                          false);
         }
     };
+
+    // Rebuilds each problem's MX scale descriptors the way a gfx1250 runner builds them (K blocks
+    // padded to 128 / block, the free dimension unpadded), whatever device runs the test:
+    // ClientProblemFactory pads the free dimension to 32 and the K blocks to 8 on a gfx950
+    // runner. Call it before constructing the DataInitialization, so the buffers follow these
+    // descriptors.
+    void useGfx1250ScaleDescriptors(TensileLite::Client::ClientProblemFactory const& factory)
+    {
+        for(auto const& problem : factory.problems())
+        {
+            auto& gemm = dynamic_cast<ContractionProblemGemm&>(*problem);
+            if(gemm.mxBlockA())
+                gemm.setMXScaleA(gemm.mxTypeA(), gemm.mxBlockA(), {}, false, gemm.mxBlockFreeA());
+            if(gemm.mxBlockB())
+                gemm.setMXScaleB(gemm.mxTypeB(), gemm.mxBlockB(), {}, false, gemm.mxBlockFreeB());
+        }
+    }
 
     bool deviceIsGfx950()
     {
@@ -2029,6 +2055,439 @@ namespace
         HIP_CHECK_EXC(
             hipMemcpy(bytes.data(), gemmInputs->mxsa, bytes.size(), hipMemcpyDeviceToHost));
         return bytes;
+    }
+}
+
+// Maf2_0 E8M0 scales are 2^(k - 11), k ~ Binomial(21, 0.5): half of them are at most 2^-1
+// (byte 0x7E). With two free elements per scaling tile the client keeps one draw per tile; the
+// tile maximum would leave only a quarter at or below 0x7E. Checks the scales the client writes.
+TEST(DataInitializationMafScaleTiles, Maf2_0KeepsTheBinomialScalesWithFreeBlocks)
+{
+    using namespace TensileLite::Client;
+    auto args = makeMXLaunchArgs({{128, 128, 1, 512}});
+    setOption(args, "mx-a-free-block", 2);
+    for(auto const* name : {"init-a", "init-b", "init-mx-a", "init-mx-b"})
+        setOption(args, name, InitMode::Maf2_0);
+    ClientProblemFactory factory(args);
+    MXReuseProbe         dataInit(args, factory);
+    auto const&          gemm = dynamic_cast<ContractionProblemGemm const&>(*factory.problems()[0]);
+    dataInit.initializeCPUInputs(gemm);
+
+    auto const scales = dataInit.canonicalBytes(ContractionProblemGemm::TENSOR::MXSA, gemm.mxsa());
+    size_t     drawn = 0, atMostHalf = 0;
+    for(uint8_t s : scales)
+        if(s != 0) // K-block padding stays 0; binomial scales are 0x74..0x89
+        {
+            drawn++;
+            atMostHalf += s <= 0x7E;
+        }
+    ASSERT_GE(drawn, 512u);
+    EXPECT_NEAR(double(atMostHalf) / drawn, 0.5, 0.08);
+}
+
+// MAF1.0 scales A and B by 0.5 each (hipBLASLt's maf1_0 does the same). With scalar scaling on, a
+// Maf1_0 operand's scale defaults to 0.5 instead of the client default of 2, while an explicit
+// init-scaleA/B and every other operand init keep 2.
+TEST(DataInitializationMafScales, Maf1_0ScalesDefaultToHalf)
+{
+    using namespace TensileLite::Client;
+    auto scales = [](InitMode a, InitMode b, bool explicitScaleB) {
+        auto args = makeMinimalClientArgs(/*mxScaleFormat=*/0);
+        setOption(args, "use-scaleAB", std::string("Scalar"));
+        setOption(args, "init-a", a);
+        setOption(args, "init-b", b);
+        if(explicitScaleB)
+            setOption(args, "init-scaleB", InitMode::Two);
+        ClientProblemFactory factory(args);
+        MXReuseProbe         dataInit(args, factory);
+        auto const& gemm = dynamic_cast<ContractionProblemGemm const&>(*factory.problems()[0]);
+        dataInit.initializeCPUInputs(gemm);
+
+        std::array<float, 2> values{};
+        for(int s = 0; s < 2; s++)
+        {
+            int const tensor = s == 0 ? ContractionProblemGemm::TENSOR::SCALEA
+                                      : ContractionProblemGemm::TENSOR::SCALEB;
+            EXPECT_EQ(gemm.tensors()[tensor].dataType(), rocisa::DataType::Float);
+            auto const bytes = dataInit.canonicalBytes(tensor, gemm.tensors()[tensor]);
+            std::memcpy(&values[s], bytes.data(), sizeof(float));
+        }
+        return values;
+    };
+    EXPECT_EQ(scales(InitMode::Maf1_0, InitMode::Maf1_0, false),
+              (std::array<float, 2>{0.5f, 0.5f}));
+    EXPECT_EQ(scales(InitMode::Maf1_0, InitMode::Maf1_0, true), (std::array<float, 2>{0.5f, 2.0f}));
+    EXPECT_EQ(scales(InitMode::Random, InitMode::Maf2_0, false),
+              (std::array<float, 2>{2.0f, 2.0f}));
+}
+
+// The MAF data modes prescribe their own block scales. An MX scale whose init-mx-a/b is not given
+// takes its operand's MAF mode, which the MX generator treats as no separate scale init, so the
+// "cannot be decoupled" warning stays quiet; the bytes equal those of an explicit init-mx One.
+// Other operand inits keep One, and an explicit init-mx-a/b always wins.
+TEST(DataInitializationMafScales, MXScaleDefaultFollowsMafData)
+{
+    int deviceCount = 0;
+    if(hipGetDeviceCount(&deviceCount) != hipSuccess || deviceCount == 0)
+        GTEST_SKIP() << "No HIP device";
+    using namespace TensileLite::Client;
+    int const tensors[] = {ContractionProblemGemm::TENSOR::A,
+                           ContractionProblemGemm::TENSOR::MXSA,
+                           ContractionProblemGemm::TENSOR::B,
+                           ContractionProblemGemm::TENSOR::MXSB};
+    // Returns the init the client picked for MXSA and MXSB, and the A, MXSA, B, MXSB bytes.
+    auto run = [&](InitMode data, InitMode const* explicitScale) {
+        // makeMXLaunchArgs sets init-mx-a/b; leave them unset unless explicitScale is given.
+        po::variables_map args;
+        for(auto const& [key, value] : makeMXLaunchArgs({{64, 64, 1, 128}}))
+            if(key != "init-mx-a" && key != "init-mx-b")
+                args[key] = value;
+        setOption(args, "init-a", data);
+        setOption(args, "init-b", data);
+        if(explicitScale)
+        {
+            setOption(args, "init-mx-a", *explicitScale);
+            setOption(args, "init-mx-b", *explicitScale);
+        }
+        ClientProblemFactory factory(args);
+        MXReuseProbe         dataInit(args, factory);
+        auto const& gemm = dynamic_cast<ContractionProblemGemm const&>(*factory.problems()[0]);
+        dataInit.initializeCPUInputs(gemm);
+        std::vector<std::vector<uint8_t>> bytes;
+        for(int t : tensors)
+        {
+            auto const& desc = gemm.tensors()[t];
+            bytes.push_back(dataInit.canonicalBytes(t, desc));
+        }
+        return std::make_tuple(dataInit.initOf(ContractionProblemGemm::TENSOR::MXSA),
+                               dataInit.initOf(ContractionProblemGemm::TENSOR::MXSB),
+                               bytes);
+    };
+    InitMode const one = InitMode::One, two = InitMode::Two;
+    for(InitMode mode : {InitMode::Maf1_0, InitMode::Maf2_0, InitMode::Maf2_0UnitScale})
+    {
+        SCOPED_TRACE(ToString(mode));
+        auto const [sa, sb, bytes] = run(mode, nullptr);
+        EXPECT_EQ(sa, mode);
+        EXPECT_EQ(sb, mode);
+        EXPECT_EQ(bytes, std::get<2>(run(mode, &one)));
+        auto const [ea, eb, explicitBytes] = run(mode, &two);
+        EXPECT_EQ(ea, InitMode::Two);
+        EXPECT_EQ(eb, InitMode::Two);
+    }
+    auto const [sa, sb, bytes] = run(InitMode::RandomNarrow, nullptr);
+    EXPECT_EQ(sa, InitMode::One);
+    EXPECT_EQ(sb, InitMode::One);
+}
+
+// GFX1250 swizzle of a batched non-transposed A (64 x 128, two batches): one lane's scale register
+// holds the 128 / 32 = 4 K blocks of a WMMA K step, so scale (m, kBlock) lands at
+// (kBlock / 4) * 4M + 4m + kBlock % 4 of its batch, the batch at the descriptor's batch stride.
+TEST(DataInitializationMXKAlongColumns, Gfx1250UploadGroupsKBlocksInEachBatch)
+{
+    int deviceCount = 0;
+    if(hipGetDeviceCount(&deviceCount) != hipSuccess || deviceCount == 0)
+        GTEST_SKIP() << "No HIP device";
+    auto args = makeMXLaunchArgs({{64, 64, 2, 128}});
+    setOption(args, "problem-identifier", std::string("Contraction_l_Ailk_Bljk_Cijk_Dijk"));
+    setOption(args, "verify-upload-skip", true);
+    TensileLite::Client::ClientProblemFactory factory(args);
+    useGfx1250ScaleDescriptors(factory);
+    MXReuseProbe init(args, factory);
+    init.useGfx1250ScaleLayout(); // host transform only; no architecture-specific kernel runs
+    auto*       problem = factory.problems()[0].get();
+    auto const& gemm    = dynamic_cast<ContractionProblemGemm const&>(*problem);
+    ASSERT_FALSE(gemm.transA());
+    ContractionSolution swizzle;
+    setMXSolution(swizzle, 1, 128);
+    init.preProblem(problem);
+    init.prepareCPUInputs(problem);
+    init.preSolution(&swizzle);
+    auto const inputs = init.prepareGPUInputs(problem);
+    init.postSolution();
+
+    auto const&  sa = gemm.mxsa();
+    size_t const m = 64, kBlocks = 4, mxBlock = 32;
+    size_t const batchStep = sa.strides()[2];
+    auto const   canonical = init.canonicalBytes(ContractionProblemGemm::TENSOR::MXSA, sa);
+    auto const   device    = deviceMXScaleA(inputs, gemm);
+    size_t const dimk      = 128 / mxBlock;
+    ASSERT_LE(batchStep + m * kBlocks, device.size());
+    for(size_t b = 0; b < 2; b++)
+        for(size_t kb = 0; kb < kBlocks; kb++)
+            for(size_t i = 0; i < m; i++)
+                ASSERT_EQ(device[b * batchStep + (kb / dimk) * m * dimk + i * dimk + kb % dimk],
+                          canonical[b * batchStep + kb * sa.strides()[1] + i * sa.strides()[0]])
+                    << "batch " << b << " m " << i << " K block " << kb;
+    init.postProblem();
+}
+
+// A scale tensor shared by every batch (batch stride 0) is swizzled once. Stepping it per batch
+// made several OpenMP threads write offset 0 at once. Two batches of a non-transposed A share one
+// scale tensor; the upload must hold exactly the GFX1250 grouping of that one tensor.
+TEST(DataInitializationMXKAlongColumns, Gfx1250BroadcastScaleIsSwizzledOnce)
+{
+    int deviceCount = 0;
+    if(hipGetDeviceCount(&deviceCount) != hipSuccess || deviceCount == 0)
+        GTEST_SKIP() << "No HIP device";
+    auto args = makeMXLaunchArgs({{64, 64, 2, 128}});
+    setOption(args, "problem-identifier", std::string("Contraction_l_Ailk_Bljk_Cijk_Dijk"));
+    setOption(args, "verify-upload-skip", true);
+    TensileLite::Client::ClientProblemFactory factory(args);
+    useGfx1250ScaleDescriptors(factory);
+    auto* problem = factory.problems()[0].get();
+    auto& gemm    = dynamic_cast<ContractionProblemGemm&>(*problem);
+    {
+        auto const&         sa = gemm.mxsa();
+        std::vector<size_t> broadcast{sa.strides()[0], sa.strides()[1], 0};
+        gemm.setMXScaleA(gemm.mxTypeA(), gemm.mxBlockA(), broadcast, false, gemm.mxBlockFreeA());
+    }
+    ASSERT_EQ(gemm.mxsa().sizes()[2], 2u);
+    ASSERT_EQ(gemm.mxsa().strides()[2], 0u);
+    MXReuseProbe init(args, factory);
+    init.useGfx1250ScaleLayout(); // host transform only; no architecture-specific kernel runs
+    ContractionSolution swizzle;
+    setMXSolution(swizzle, 1, 128);
+    init.preProblem(problem);
+    init.prepareCPUInputs(problem);
+    init.preSolution(&swizzle);
+    auto const inputs = init.prepareGPUInputs(problem);
+    init.postSolution();
+
+    auto const&  sa = gemm.mxsa();
+    size_t const m = 64, kBlocks = 4, dimk = 128 / 32;
+    auto const   canonical = init.canonicalBytes(ContractionProblemGemm::TENSOR::MXSA, sa);
+    auto const   device    = deviceMXScaleA(inputs, gemm);
+    ASSERT_LE(m * kBlocks, device.size());
+    for(size_t kb = 0; kb < kBlocks; kb++)
+        for(size_t i = 0; i < m; i++)
+            ASSERT_EQ(device[(kb / dimk) * m * dimk + i * dimk + kb % dimk],
+                      canonical[kb * sa.strides()[1] + i * sa.strides()[0]])
+                << "m " << i << " K block " << kb;
+    init.postProblem();
+}
+
+// The default upload (the kernel's InMemorySwizzle, with no --mx-scale-format) swizzles the
+// canonical scales in prepareGPUInputs; --mx-scale-format 1 builds the swizzled copy from the
+// generator's scales. Both must give a gfx1250 kernel the same bytes in every orientation, a
+// partial trailing K block included, and across groups of 128 / block K blocks (K = 161 and 256).
+// The descriptors are the gfx1250 ones whatever device runs the test (a gfx950 runner pads the
+// free dimension, which would move the second group).
+TEST(DataInitializationMXKAlongColumns, Gfx1250DefaultAndOptInUploadsAgree)
+{
+    int deviceCount = 0;
+    if(hipGetDeviceCount(&deviceCount) != hipSuccess || deviceCount == 0)
+        GTEST_SKIP() << "No HIP device";
+    for(auto const* layout : {"Contraction_l_Alik_Bljk_Cijk_Dijk",
+                              "Contraction_l_Ailk_Bljk_Cijk_Dijk",
+                              "Contraction_l_Ailk_Bjlk_Cijk_Dijk",
+                              "Contraction_l_Alik_Bjlk_Cijk_Dijk"})
+        for(size_t k : {size_t(128), size_t(33), size_t(161), size_t(256)})
+        {
+            SCOPED_TRACE(std::string(layout) + " K " + std::to_string(k));
+            // Uploads the scales of A and B the way a gfx1250 kernel with this format reads them.
+            auto upload = [&](int clientFormat, int kernelFormat) {
+                auto args = makeMXLaunchArgs({{64, 48, 1, k}});
+                setOption(args, "problem-identifier", std::string(layout));
+                setOption(args, "mx-scale-format", clientFormat);
+                TensileLite::Client::ClientProblemFactory factory(args);
+                useGfx1250ScaleDescriptors(factory);
+                MXReuseProbe init(args, factory);
+                init.useGfx1250ScaleLayout(); // host transform only; no kernel runs
+                auto*               problem = factory.problems()[0].get();
+                auto const&         gemm    = dynamic_cast<ContractionProblemGemm const&>(*problem);
+                ContractionSolution solution;
+                setMXSolution(solution, kernelFormat, 128);
+                init.preProblem(problem);
+                init.prepareCPUInputs(problem);
+                init.preSolution(&solution);
+                auto const  inputs = init.prepareGPUInputs(problem);
+                auto const* gemmInputs
+                    = dynamic_cast<TensileLite::ContractionInputs const*>(inputs.get());
+                std::vector<uint8_t> a(gemm.mxsa().totalAllocatedBytes());
+                std::vector<uint8_t> b(gemm.mxsb().totalAllocatedBytes());
+                HIP_CHECK_EXC(
+                    hipMemcpy(a.data(), gemmInputs->mxsa, a.size(), hipMemcpyDeviceToHost));
+                HIP_CHECK_EXC(
+                    hipMemcpy(b.data(), gemmInputs->mxsb, b.size(), hipMemcpyDeviceToHost));
+                init.postSolution();
+                init.postProblem();
+                return std::make_pair(a, b);
+            };
+            auto const inMemory = upload(/*clientFormat=*/0, /*kernelFormat=*/2);
+            auto const hostPre  = upload(/*clientFormat=*/1, /*kernelFormat=*/1);
+            EXPECT_EQ(inMemory.first, hostPre.first) << "scales of A";
+            EXPECT_EQ(inMemory.second, hostPre.second) << "scales of B";
+        }
+}
+
+// Grouped GEMM fills MX sides through initArray, not mxDataGenerator, so a MAF mode on an MX side
+// (its data or its block scales) is refused by name instead of running another recipe. Other
+// initializations of a grouped MX problem still go through.
+TEST(DataInitializationMafGroupedMX, MafOnAnMXSideIsRefused)
+{
+    int deviceCount = 0;
+    if(hipGetDeviceCount(&deviceCount) != hipSuccess || deviceCount == 0)
+        GTEST_SKIP() << "No HIP device";
+    using TensileLite::Client::InitMode;
+    struct Case
+    {
+        char const* option;
+        InitMode    mode;
+        char const* message; // empty: accepted
+    };
+    for(Case c : {Case{"init-a", InitMode::Maf2_0, "Maf2_0 block-scaled (MX) data"},
+                  Case{"init-b", InitMode::Maf1_0, "Maf1_0 block-scaled (MX) data"},
+                  Case{"init-mx-a", InitMode::Maf2_0UnitScale, "Maf2_0UnitScale block-scaled"},
+                  Case{"init-a", InitMode::RandomNarrow, ""}})
+    {
+        SCOPED_TRACE(std::string(c.option) + " " + TensileLite::Client::ToString(c.mode));
+        auto args = makeMXLaunchArgs({{64, 64, 1, 128}, {32, 64, 1, 128}});
+        setOption(args, "problem-identifier", std::string("Contraction_l_Alik_Bljk_Cijk_Dijk"));
+        setOption(args, "grouped-gemm", true);
+        setOption(args, c.option, c.mode);
+        auto run = [&] {
+            TensileLite::Client::ClientProblemFactory factory(args);
+            MXReuseProbe                              init(args, factory);
+            auto const& problem = dynamic_cast<TensileLite::ContractionProblemGroupedGemm const&>(
+                *factory.problems()[0]);
+            init.prepareCPUInputs(problem);
+        };
+        if(*c.message == 0)
+        {
+            EXPECT_NO_THROW(run());
+            continue;
+        }
+        try
+        {
+            run();
+            ADD_FAILURE() << "expected grouped MX with a MAF mode to be refused";
+        }
+        catch(std::runtime_error const& e)
+        {
+            std::string const what = e.what();
+            EXPECT_NE(what.find(c.message), std::string::npos) << what;
+            EXPECT_NE(what.find("not supported for grouped GEMM"), std::string::npos) << what;
+        }
+    }
+}
+
+// With mx-data-generator=0 the MX scales come from initArray. With Float8 (E4M3) scales it would
+// fill a MAF scale init with sin(idx) or N(0, 1), negative values included (E8 scales already
+// throw there). A MAF init-mx-a/b is refused instead, as a MAF init-a/b already is, even when the
+// data init is not MAF; a constant scale init still goes through.
+TEST(DataInitializationMafScales, MafScaleInitWithoutGeneratorIsRefused)
+{
+    int deviceCount = 0;
+    if(hipGetDeviceCount(&deviceCount) != hipSuccess || deviceCount == 0)
+        GTEST_SKIP() << "No HIP device";
+    using namespace TensileLite::Client;
+    for(InitMode scale : {InitMode::Maf1_0, InitMode::Maf2_0, InitMode::Two})
+    {
+        SCOPED_TRACE(ToString(scale));
+        auto args = makeMXLaunchArgs({{64, 64, 1, 128}});
+        setOption(args, "mx-data-generator", 0);
+        setOption(args, "mx-a-type", rocisa::DataType::Float8);
+        setOption(args, "init-mx-a", scale);
+        auto run = [&] {
+            ClientProblemFactory factory(args);
+            MXReuseProbe         dataInit(args, factory);
+            dataInit.initializeCPUInputs(
+                dynamic_cast<ContractionProblemGemm const&>(*factory.problems()[0]));
+        };
+        if(scale == InitMode::Two)
+        {
+            EXPECT_NO_THROW(run());
+            continue;
+        }
+        try
+        {
+            run();
+            ADD_FAILURE() << "expected a MAF scale init without the generator to be refused";
+        }
+        catch(std::runtime_error const& e)
+        {
+            std::string const what = e.what();
+            EXPECT_NE(what.find(ToString(scale) + " block scales (MX) need mx-data-generator=1"),
+                      std::string::npos)
+                << what;
+        }
+    }
+}
+
+// The GFX1250 swizzle groups 128 / block K blocks per free element (or, with MXBlockFree > 1, per
+// free tile) in every orientation, and the scale tensor pads K blocks to 128 / block as well, so
+// each swizzled batch fills its slot at the descriptor's batch stride. With K along the columns
+// (non-transposed A, M = 50) scale (tile t, K block kb) lands at
+// (kb / 4) * tiles * 4 + t * 4 + kb % 4 of its batch, for one and two batches, with one and two
+// free elements per scaling tile. K = 161 has six K blocks, the last one partial, padded to eight:
+// the second group checks the stride between groups, and the two padding blocks must upload as
+// zero in every batch. Grouping the free dimension instead used to need more bytes than the slot
+// holds. The descriptors are the gfx1250 ones whatever device runs the test.
+TEST(DataInitializationMXKAlongColumns, Gfx1250UploadGroupsKBlocksWithFreeTiles)
+{
+    int deviceCount = 0;
+    if(hipGetDeviceCount(&deviceCount) != hipSuccess || deviceCount == 0)
+        GTEST_SKIP() << "No HIP device";
+    struct Case
+    {
+        size_t batches, freeBlock, k;
+    };
+    for(Case c : {Case{1, 1, 128},
+                  Case{2, 1, 128},
+                  Case{1, 2, 128},
+                  Case{2, 2, 128},
+                  Case{1, 1, 161},
+                  Case{2, 1, 161},
+                  Case{2, 2, 161}})
+    {
+        SCOPED_TRACE("batches " + std::to_string(c.batches) + " free block "
+                     + std::to_string(c.freeBlock) + " K " + std::to_string(c.k));
+        auto args = makeMXLaunchArgs({{50, 64, c.batches, c.k}});
+        setOption(args, "problem-identifier", std::string("Contraction_l_Ailk_Bljk_Cijk_Dijk"));
+        setOption(args, "mx-a-free-block", int(c.freeBlock));
+        setOption(args, "verify-upload-skip", true);
+        TensileLite::Client::ClientProblemFactory factory(args);
+        useGfx1250ScaleDescriptors(factory);
+        MXReuseProbe init(args, factory);
+        init.useGfx1250ScaleLayout(); // host transform only; no architecture-specific kernel
+        auto*               problem = factory.problems()[0].get();
+        auto const&         gemm    = dynamic_cast<ContractionProblemGemm const&>(*problem);
+        ContractionSolution swizzle;
+        setMXSolution(swizzle, 1, 128);
+        init.preProblem(problem);
+        init.prepareCPUInputs(problem);
+        init.preSolution(&swizzle);
+        auto const inputs = init.prepareGPUInputs(problem);
+        init.postSolution();
+
+        auto const&  sa        = gemm.mxsa();
+        size_t const tiles     = sa.sizes()[0];
+        size_t const kBlocks   = sa.sizes()[1];
+        size_t const active    = (c.k + 31) / 32;
+        size_t const dimk      = 128 / 32;
+        size_t const batchStep = c.batches > 1 ? sa.strides()[2] : 0;
+        ASSERT_EQ(tiles, (50 + c.freeBlock - 1) / c.freeBlock);
+        ASSERT_EQ(kBlocks, (active + dimk - 1) / dimk * dimk);
+        auto const canonical = init.canonicalBytes(ContractionProblemGemm::TENSOR::MXSA, sa);
+        auto const device    = deviceMXScaleA(inputs, gemm);
+        ASSERT_LE((c.batches - 1) * batchStep + tiles * kBlocks, device.size());
+        for(size_t b = 0; b < c.batches; b++)
+            for(size_t kb = 0; kb < kBlocks; kb++)
+                for(size_t t = 0; t < tiles; t++)
+                {
+                    uint8_t const got
+                        = device[b * batchStep + (kb / dimk) * tiles * dimk + t * dimk + kb % dimk];
+                    if(kb < active)
+                        ASSERT_EQ(
+                            got,
+                            canonical[b * batchStep + kb * sa.strides()[1] + t * sa.strides()[0]])
+                            << "batch " << b << " tile " << t << " K block " << kb;
+                    else
+                        ASSERT_EQ(got, 0)
+                            << "padding: batch " << b << " tile " << t << " K block " << kb;
+                }
+        init.postProblem();
     }
 }
 
@@ -3480,6 +3939,7 @@ TEST(TensileMxGenerationTranslation, NonMxSwitchUsesCoordinatedBytesForBothOpera
             setOption(args, name, InitMode::RandomNarrow);
         for(const char* name : {"init-mx-a", "init-mx-b", "init-alpha", "init-beta"})
             setOption(args, name, InitMode::One);
+        setOption(args, "init-mx-b", InitMode::Two);
         ClientProblemFactory factory(args);
         DataInitialization   dataInit(args, factory);
         const auto&          problem
@@ -3507,7 +3967,7 @@ TEST(TensileMxGenerationTranslation, NonMxSwitchUsesCoordinatedBytesForBothOpera
                     blockAxis,
                     32,
                     InitMode::RandomNarrow,
-                    InitMode::Zero,
+                    matrixA ? InitMode::One : InitMode::Two,
                     17 + stableDataInitializationStream(descriptor.getName()) + batch,
                     false);
                 for(size_t row = 0; row < descriptor.sizes()[0]; ++row)
@@ -3755,12 +4215,53 @@ TEST(TensileMafInitialization, NonMxGeneratorSwitchUsesNormalForBothOperands)
     }
 }
 
+TEST(TensileMafInitialization, ForcedGeneratorKeepsMafOnOnePointerArrayOperand)
+{
+    using namespace TensileLite::Client;
+    constexpr size_t batchStride = (size_t{1} << 24) + 3;
+    for(size_t stride : {size_t{0}, batchStride})
+    {
+        auto args = makeMinimalClientArgs(0);
+        setOption(args, "problem-size", std::vector<std::vector<size_t>>{{4, 3, 2, 5}});
+        setOption(args, "batch-mode", 1);
+        setOption(args, "a-strides", std::vector<std::vector<size_t>>{{1, 4, stride}});
+        setOption(args, "init-a", InitMode::Maf2_0);
+        setOption(args, "init-b", InitMode::RandomNarrow);
+        setOption(args, "mx-data-generator", 1);
+        ClientProblemFactory factory(args);
+        const auto&          problem
+            = dynamic_cast<const ContractionProblemGemm&>(*factory.problems().front());
+        ASSERT_EQ(problem.batchMode(), ContractionProblemGemm::BATCHMODE::POINTER_ARRAY);
+        MXReuseProbe init(args, factory);
+        init.initializeCPUInputs(problem);
+        const auto& desc = problem.a();
+        ASSERT_EQ(desc.dataType(), rocisa::DataType::Float8);
+        const auto             bytes = init.canonicalBytes(ContractionProblemGemm::TENSOR::A, desc);
+        const TensorDescriptor slice("a",
+                                     desc.dataType(),
+                                     {desc.sizes()[0], desc.sizes()[1]},
+                                     {desc.strides()[0], desc.strides()[1]});
+        for(size_t batch = 0; batch < 2; ++batch)
+        {
+            std::vector<uint8_t> expected(slice.totalAllocatedBytes());
+            initializeHostBufferWithHostNumerics(
+                desc.dataType(),
+                InitMode::Maf2_0,
+                expected.data(),
+                slice,
+                {0, stableDataInitializationStream("a"), stride == 0 ? 0 : batch});
+            ASSERT_EQ(std::memcmp(bytes.data() + stride * batch, expected.data(), expected.size()),
+                      0);
+        }
+    }
+}
+
 TEST(TensileMafInitialization, ParserPreservesConfigurationValues)
 {
     for(auto const& [mode, name, number] :
-        {std::tuple{InitMode::Maf2_0, "Maf2_0", 28},
-         std::tuple{InitMode::Maf2_0UnitScale, "Maf2_0UnitScale", 29},
-         std::tuple{InitMode::Maf1_0, "Maf1_0", 30}})
+        {std::tuple{InitMode::Maf2_0, "Maf2_0", 29},
+         std::tuple{InitMode::Maf2_0UnitScale, "Maf2_0UnitScale", 30},
+         std::tuple{InitMode::Maf1_0, "Maf1_0", 28}})
     {
         EXPECT_EQ(static_cast<int>(mode), number);
         EXPECT_EQ(TensileLite::Client::ToString(mode), name);

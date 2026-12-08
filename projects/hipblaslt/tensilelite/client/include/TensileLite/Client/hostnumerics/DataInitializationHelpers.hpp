@@ -10,6 +10,7 @@
 #include "DataInitialization.hpp"
 #include <TensileLite/Client/hostnumerics/HostNumericsBridge.hpp>
 #include <TensileLite/Client/hostnumerics/MafInitialization.hpp>
+#include <TensileLite/Client/hostnumerics/MxOperand.hpp>
 #include <TensileLite/Client/hostnumerics/MxScaleStorageLayout.hpp>
 #include <roc/hostnumerics/mx.hpp>
 
@@ -221,13 +222,58 @@ namespace TensileLite
                 const ScalarType hostDataType = toHostNumericsScalarType(dataType);
                 if(leadingDimension > static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max()))
                     throw std::runtime_error("TensileLite MX leading dimension exceeds ptrdiff_t.");
+                if(shape.rank() != 2 || leadingDimension < shape[0])
+                    throw std::runtime_error(
+                        "Invalid TensileLite MX matrix shape or leading dimension.");
+                if(blockAxis == 1 && !independentData && dataInitialization != InitMode::Maf1_0)
+                {
+                    auto canonical = generateMxData(dataType,
+                                                    scaleType,
+                                                    {shape[1], shape[0]},
+                                                    shape[1],
+                                                    0,
+                                                    blockSize,
+                                                    dataInitialization,
+                                                    scaleInitialization,
+                                                    seed,
+                                                    false,
+                                                    operand,
+                                                    batchIndex);
+                    return hipblaslt::hostnumerics::storeMxWithKAlongColumns(
+                        canonical, static_cast<ptrdiff_t>(leadingDimension));
+                }
                 const bool maf           = isMaf(dataInitialization);
                 const auto hostScaleType = maf
                                                    && (scaleType == rocisa::DataType::None
                                                        || scaleType == rocisa::DataType::E8)
                                                ? ScalarType::E8M0
                                                : toHostNumericsMxScaleType(scaleType);
-                if(maf || independentData)
+                if(independentData)
+                {
+                    // The client initializes each buffer separately. A valid scale descriptor
+                    // can use a type outside the coordinated MX generator's format pairs.
+                    using namespace roc::hostnumerics;
+                    if(blockAxis > 1 || blockSize == 0)
+                        throw std::invalid_argument("Invalid TensileLite MX block axis or size.");
+                    const size_t blocks
+                        = shape[blockAxis] / blockSize + (shape[blockAxis] % blockSize != 0);
+                    const Shape scaleShape
+                        = blockAxis == 0 ? Shape{shape[1], blocks} : Shape{blocks, shape[0]};
+                    MxTensor generated{
+                        Tensor(hostDataType,
+                               Layout(shape, {1, static_cast<ptrdiff_t>(leadingDimension)}, 0)),
+                        Tensor(hostScaleType, scaleShape),
+                        blockAxis,
+                        blockSize};
+                    initializeMxDataIndependently(dataType,
+                                                  scaleType,
+                                                  dataInitialization,
+                                                  scaleInitialization,
+                                                  seed,
+                                                  generated);
+                    return generated;
+                }
+                if(maf)
                 {
                     auto generated = roc::hostnumerics::MxTensor::allocate(
                         std::move(shape),
@@ -236,16 +282,8 @@ namespace TensileLite
                         static_cast<ptrdiff_t>(leadingDimension),
                         blockAxis,
                         blockSize);
-                    if(maf)
-                        hipblaslt::hostnumerics::maf::fill(
-                            generated, mafMode(dataInitialization), operand, batchIndex);
-                    else
-                        initializeMxDataIndependently(dataType,
-                                                      scaleType,
-                                                      dataInitialization,
-                                                      scaleInitialization,
-                                                      seed,
-                                                      generated);
+                    hipblaslt::hostnumerics::maf::fill(
+                        generated, mafMode(dataInitialization), operand, batchIndex);
                     return generated;
                 }
                 auto generation = mxDataGeneration(dataInitialization, hostDataType, shape, seed);
@@ -270,10 +308,13 @@ namespace TensileLite
             // elements, while generation emits one scale per free element. Keeps one scale per
             // tile of the rank-two `scales`, whose free dimension is `freeAxis`. E8M0 tiles keep
             // their largest scale: the data was quantized against the dropped scales, so a
-            // larger scale can only shrink a product, never overflow it. Other encodings keep
+            // larger scale can only shrink a product, never overflow it. MAF draws and other encodings keep
             // the tile's first scale. Kernel and reference read the same tiled scales.
-            inline roc::hostnumerics::Tensor tileMxScalesAlongFreeDimension(
-                const roc::hostnumerics::Tensor& scales, size_t freeAxis, size_t freeBlock)
+            inline roc::hostnumerics::Tensor
+                tileMxScalesAlongFreeDimension(const roc::hostnumerics::Tensor& scales,
+                                               size_t                           freeAxis,
+                                               size_t                           freeBlock,
+                                               InitMode dataInit = InitMode::Random)
             {
                 const auto& shape = scales.shape();
                 if(shape.rank() != 2 || freeAxis > 1 || freeBlock == 0)
@@ -289,10 +330,10 @@ namespace TensileLite
                 const roc::hostnumerics::Permutation order{0, 1};
                 std::vector<size_t>                  all(scales.elementCount());
                 std::iota(all.begin(), all.end(), size_t{0});
-                const auto flat  = scales.copySelectedElements(all, order);
-                const auto bytes = flat.rawEncodedBackingStorage();
-                const bool useMaximum
-                    = isUnsignedExponentScale(scales.type()) && bytes.size() == all.size();
+                const auto flat       = scales.copySelectedElements(all, order);
+                const auto bytes      = flat.rawEncodedBackingStorage();
+                const bool useMaximum = !isMaf(dataInit) && isUnsignedExponentScale(scales.type())
+                                        && bytes.size() == all.size();
 
                 std::vector<size_t> selected;
                 selected.reserve(tiledShape[0] * tiledShape[1]);
