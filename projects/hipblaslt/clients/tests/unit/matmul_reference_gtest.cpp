@@ -1,7 +1,7 @@
 // Copyright Advanced Micro Devices, Inc., or its affiliates.
 // SPDX-License-Identifier: MIT
 
-#include <hipblaslt/hostnumerics/Types.hpp>
+#include <hipblaslt/hostnumerics/MatmulValidation.hpp>
 #include <roc/hostnumerics/epilogue.hpp>
 #include <roc/hostnumerics/gemm.hpp>
 
@@ -66,4 +66,34 @@ TEST(HostUnitMatmulReference, smoke_Fp64GemmKeepsDoublePrecision)
                                  alphaValue * aValues[i] * bValues[j])
                     << "i=" << i << " j=" << j;
     }
+}
+
+TEST(HostUnitMatmulReference, smoke_WorkspaceFollowsTheReferenceProduct)
+{
+    using namespace hipblaslt::hostnumerics;
+
+    constexpr size_t m = 5, n = 7, k = 3;
+    const auto       final = referenceProduct(k, 1, 0, true, ScalarType::Float32);
+    ASSERT_EQ(final, ReferenceProduct::Final);
+    const size_t blasElements = m * k + k * n + m * n;
+    EXPECT_EQ(referenceWorkspaceBytes(final, m, n, k, ScalarType::Float32),
+              blasElements * sizeof(float));
+    for(const auto product : {referenceProduct(k, 2, 0, true, ScalarType::Float32),
+                              referenceProduct(k, 1, {0, 1}, true, ScalarType::ComplexFloat32),
+                              referenceProduct(k, 1, 0, false, ScalarType::Float32),
+                              referenceProduct(k, 1, 0, true, ScalarType::Int8)})
+    {
+        ASSERT_EQ(product, ReferenceProduct::NeedsEpilogue);
+        EXPECT_EQ(referenceWorkspaceBytes(product, m, n, k, referenceAccumulatorType(HIP_R_32I)),
+                  (blasElements + m * n) * sizeof(double));
+    }
+    for(const auto product : {referenceProduct(k, 0, 1, true, ScalarType::Float32),
+                              referenceProduct(0, 1, 1, true, ScalarType::Float32)})
+    {
+        ASSERT_EQ(product, ReferenceProduct::Zero);
+        EXPECT_EQ(referenceWorkspaceBytes(product, m, n, k, ScalarType::Float32),
+                  m * n * sizeof(float));
+    }
+    EXPECT_EQ(referenceWorkspaceBytes(final, 0, n, k, ScalarType::Float32), 0u);
+    EXPECT_EQ(referenceWorkspaceBytes(final, m, 0, k, ScalarType::Float32), 0u);
 }

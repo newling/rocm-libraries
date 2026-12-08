@@ -2159,17 +2159,23 @@ void testing_matmul_with_bias(const Arguments&                                  
                     = std::max(transientBytes,
                                host_pool_capacity(prepared.b.elements * realDataTypeSize(TiB))
                                    + 3 * prepared.b.elements * realDataTypeSize(TiB));
-            // Batches run sequentially. Allow one batch of converted inputs, a BLAS output
-            // and an epilogue accumulator, all in the reference accumulator type.
-            if(hostReference)
+            if(hostReference && batches != 0)
             {
-                const size_t accumulatorBytes
-                    = roc::hostnumerics::scalarTypeInfo(
-                          hipblaslt::hostnumerics::referenceAccumulatorType(Talpha))
-                          .storageBits
-                      / 8;
-                transientBytes
-                    = std::max(transientBytes, (m * k + k * n + 2 * m * n) * accumulatorBytes);
+                using namespace hipblaslt::hostnumerics;
+                const auto coefficient = [&](const computeTypeInterface& value) {
+                    return scalarValue(value, Talpha).item<std::complex<double>>(castConversion);
+                };
+                // A separate output scale is generated after preflight. Allow for a non-unit
+                // value unless the product's scale is applied in a later epilogue.
+                const auto product
+                    = referenceProduct(k,
+                                       coefficient(prepared.alpha),
+                                       coefficient(prepared.beta),
+                                       !arg.scaleD || prepared.epilogueEnabled,
+                                       scalarType(prepared.epilogueEnabled ? Talpha : To));
+                transientBytes = std::max(
+                    transientBytes,
+                    referenceWorkspaceBytes(product, m, n, k, referenceAccumulatorType(Talpha)));
             }
         }
         const size_t sideScalars
@@ -5036,14 +5042,14 @@ void testing_matmul_with_bias(const Arguments&                                  
                 const std::complex<double> outputScaleValue
                     = outputScale.item<std::complex<double>>(
                         hipblaslt::hostnumerics::castConversion);
-                const bool hasProduct
-                    = alphaValue != std::complex<double>(0.0, 0.0) && referenceA.shape()[1] != 0;
-                const bool productIsFinal = hasProduct
-                                            && alphaValue == std::complex<double>(1.0, 0.0)
-                                            && betaValue == std::complex<double>(0.0, 0.0)
-                                            && outputScaleValue == std::complex<double>(1.0, 0.0)
-                                            && referenceD.type() != ScalarType::Int8;
-                if(productIsFinal)
+                using hipblaslt::hostnumerics::ReferenceProduct;
+                const auto product
+                    = hipblaslt::hostnumerics::referenceProduct(referenceA.shape()[1],
+                                                                alphaValue,
+                                                                betaValue,
+                                                                outputScaleValue == 1.0,
+                                                                referenceD.type());
+                if(product == ReferenceProduct::Final)
                 {
                     matmulIntoWithBlasBackend(
                         referenceA,
@@ -5061,11 +5067,11 @@ void testing_matmul_with_bias(const Arguments&                                  
                               ? Layout::contiguousFirstDimensionFastest(referenceShape)
                               : Layout::contiguousLastDimensionFastest(referenceShape);
                     Tensor referenceAccumulator
-                        = hasProduct
+                        = product != ReferenceProduct::Zero
                               ? Tensor::allocateUninitialized(accumulatorType, referenceLayout)
                               : Tensor(accumulatorType, referenceLayout);
                     EpilogueOptions conversion(accumulatorType);
-                    if(hasProduct)
+                    if(product != ReferenceProduct::Zero)
                     {
                         matmulIntoWithBlasBackend(
                             referenceA,
