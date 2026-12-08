@@ -940,7 +940,7 @@ class InstructionEmitter:
                 # MFMA source read. The mask/shift order does not track MFMA
                 # order, so pad here rather than rely on the instructions
                 # between the last write and its reader.
-                if scaleVgprs and _data_is_8bit_float:
+                if scaleVgprs and hasFP8:
                     module.add(SNop(
                         waitState=1,
                         comment="VALU scale write -> MFMA scale read: 2 wait states"))
