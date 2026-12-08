@@ -55,9 +55,9 @@ class MxTests(unittest.TestCase):  # noqa: F405
                 self.assertEqual(first.data.storage, second.data.storage)
                 self.assertEqual(first.scales.storage, second.scales.storage)
 
-                data = hv.to_numpy(first.data)
-                scales = hv.to_numpy(first.scales)
-                reference = hv.to_numpy(first.dequantize())
+                data = hv.decode_to_numpy(first.data)
+                scales = hv.decode_to_numpy(first.scales)
+                reference = hv.decode_to_numpy(first.dequantize())
                 expected = np.empty(dimensions, dtype=np.float32)
                 for row in range(dimensions[0]):
                     for column in range(dimensions[1]):
@@ -115,7 +115,7 @@ class MxTests(unittest.TestCase):  # noqa: F405
                 )
                 self.assertEqual(observed.data.storage, expected_data)
                 self.assertEqual(observed.scales.storage, expected_scales)
-                decoded = hv.to_numpy(observed.dequantize())
+                decoded = hv.decode_to_numpy(observed.dequantize())
                 np.testing.assert_array_equal(decoded, expected_reference)
                 self.assertTrue(np.all((decoded >= minimum) & (decoded <= maximum)))
 
@@ -140,6 +140,6 @@ class MxTests(unittest.TestCase):  # noqa: F405
 
         observed = hv.generate_mx([8, 8], data_generation, options)
         np.testing.assert_array_equal(
-            hv.to_numpy(observed.scales),
+            hv.decode_to_numpy(observed.scales),
             np.ones(observed.scales.shape, dtype=np.float32),
         )

@@ -249,11 +249,7 @@ Numerical operations require explicit arithmetic types, traversal axes,
 comparison tolerances, generation seeds, execution policies, and selection or
 reporting limits. C++ callers pass option objects; Python callers supply the
 corresponding arguments. Optional input tensors can be omitted.
-`from_numpy` stores values in the ScalarType that matches the array dtype
-exactly; `from_numpy_converted` and `Tensor.to` convert them to a named
-ScalarType with a `ScalarConversionOptions`.
-`to_numpy` decodes into the dtype returned by `default_decoded_dtype`;
-`to_numpy_as` decodes into a named dtype.
+`copy_from_numpy(array, layout="compact")` copies exact encodings in C order. With `layout="preserve"` the copy keeps the NumPy element strides and zero-fills gaps. Use `Tensor.from_storage` to supply the entire encoded span, including padding or sentinels. `copy_from_numpy_converted` and `Tensor.to` convert to a named ScalarType with explicit conversion options. `Tensor.from_values` accepts a flat sequence of Python numbers, preserving signed and unsigned 64-bit integer sources. `decode_to_numpy` returns an independent array of decoded values and accepts an optional output dtype.
 
 Shape defines an ordered set of coordinates to visit from either an IndexRange or an explicit sequence of flat indices, with an axis order passed separately as a Permutation. A Permutation lists every axis once, from slowest to fastest; its constructors validate the entries and are explicit, so a list of indices or extents is never accepted as an order. `Permutation::identity(rank)` makes the last axis fastest and `Permutation::reverse(rank)` the first. IndexRange requires a start, exclusive stop and nonzero stride, in that order; `IndexRange::all(stop)` supplies the contiguous range `[0, stop)`. A range whose stop exceeds the shape's element count is rejected, as is an explicit index outside the shape. Explicit indices are visited in the order given, including repeats. Shape checks the order's rank and every bound before traversal, even for empty work. Range traversal streams coordinates without materializing an index list. Layout converts coordinates to storage offsets.
 
@@ -264,9 +260,7 @@ comparison APIs shown in the Python tutorial above. Python operations accept
 tensors and ordinary numeric operands directly; there is no public request,
 operand, scalar, or result wrapper to construct.
 
-`from_numpy` creates an owning tensor and `to_numpy` returns an owning decoded
-array. Packed and custom encodings remain packed in `Tensor.storage`; their
-default NumPy representation is a wider decoded type such as `float32`.
+Packed encodings remain packed in `Tensor.storage`. For example, copying a NumPy array of eight `ml_dtypes.float4_e2m1fn` values into a compact Tensor uses four bytes. Its default decoded NumPy dtype is float32.
 
 Python tensors support integer positions and slices, including negative indices
 and steps: `tensor[:, ::2, -1, :]` selects every other position on the second axis

@@ -23,9 +23,12 @@ class ComparisonCoreTests(unittest.TestCase):  # noqa: F405
             dtype=np.float32,
         )
         values = storage.reshape(2, 5)[:, ::2]
-        view = hv.Tensor.from_numpy(values)
-        expected = hv.from_numpy(
-            np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
+        view = hv.Tensor.from_storage(
+            hv.ScalarType.Float32, hv.Layout(hv.Shape(values.shape), [5, 2], 0), storage
+        )
+        expected = hv.copy_from_numpy(
+            np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32),
+            layout="compact",
         )
 
         self.assertTrue(
@@ -52,11 +55,13 @@ class ComparisonCoreTests(unittest.TestCase):  # noqa: F405
 
     def test_comparison_of_reversed_numpy_tensor(self):
         values = np.arange(24, dtype=np.float32).reshape(4, 6)[::-1, ::-2]
-        view = hv.Tensor.from_numpy(values)
+        view = hv.copy_from_numpy(values, layout="preserve")
 
         self.assertTrue(
             hv.compare(
-                view, hv.from_numpy(values), options=hv.ComparisonOptions()
+                view,
+                hv.copy_from_numpy(values, layout="compact"),
+                options=hv.ComparisonOptions(),
             ).passed
         )
 
@@ -102,13 +107,13 @@ class ComparisonCoreTests(unittest.TestCase):  # noqa: F405
             dtype=np.float32,
         ).reshape((2, 3), order="C")
         np.testing.assert_array_equal(
-            hv.to_numpy(first),
+            hv.decode_to_numpy(first),
             expected,
         )
 
-        changed_values = hv.to_numpy(second).copy()
+        changed_values = hv.decode_to_numpy(second).copy()
         changed_values[1, 2] += 1
-        changed = hv.from_numpy(changed_values)
+        changed = hv.copy_from_numpy(changed_values, layout="compact")
         options = hv.ComparisonOptions()
         options.max_reported_mismatches = 2
         result = hv.compare(changed, first, options)
@@ -133,8 +138,8 @@ class ComparisonCoreTests(unittest.TestCase):  # noqa: F405
         observed_values[0, 1] += 0.25 - 0.5j
         observed_values[1, 0] += 1.0
 
-        expected = hv.from_numpy(expected_values)
-        observed = hv.from_numpy(observed_values)
+        expected = hv.copy_from_numpy(expected_values, layout="compact")
+        observed = hv.copy_from_numpy(observed_values, layout="compact")
         options = hv.ComparisonOptions()
         options.absolute_tolerance = 0.1
         options.relative_frobenius_tolerance = 1.0
@@ -188,8 +193,8 @@ class ComparisonCoreTests(unittest.TestCase):  # noqa: F405
         options = hv.ComparisonOptions()
         options.equal_nans = True
         report = hv.compare(
-            hv.from_numpy(observed_values),
-            hv.from_numpy(expected_values),
+            hv.copy_from_numpy(observed_values, layout="compact"),
+            hv.copy_from_numpy(expected_values, layout="compact"),
             options,
         )
         self.assertTrue(report.passed)
@@ -202,8 +207,8 @@ class ComparisonCoreTests(unittest.TestCase):  # noqa: F405
         ulp_options.ulp_type = hv.ScalarType.Float64
         ulp_options.maximum_ulp_tolerance = 1.0
         ulp_report = hv.compare(
-            hv.from_numpy(np.asarray([one_ulp])),
-            hv.from_numpy(np.asarray([1.0], dtype=np.float64)),
+            hv.copy_from_numpy(np.asarray([one_ulp]), layout="compact"),
+            hv.copy_from_numpy(np.asarray([1.0], dtype=np.float64), layout="compact"),
             ulp_options,
         )
         self.assertEqual(ulp_report.maximum_ulp, 1.0)
@@ -223,8 +228,10 @@ class ComparisonCoreTests(unittest.TestCase):  # noqa: F405
 
         candidates = [1e-6, 1e-5, 1e-4, 1e-3]
         tolerance = hv.find_allclose_tolerance(
-            hv.from_numpy(np.asarray([1.00009], dtype=np.float64)),
-            hv.from_numpy(np.asarray([1.0], dtype=np.float64)),
+            hv.copy_from_numpy(
+                np.asarray([1.00009], dtype=np.float64), layout="compact"
+            ),
+            hv.copy_from_numpy(np.asarray([1.0], dtype=np.float64), layout="compact"),
             candidates,
             [0.0],
             options=hv.allclose_comparison_options(1e-8, 1e-5, False),

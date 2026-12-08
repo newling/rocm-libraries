@@ -68,7 +68,7 @@ class GenerationRecipeApiTests(unittest.TestCase):
         self.assertEqual(recipe.index_order(3), order)
         tensor = hv.generate_tensor(hv.ScalarType.Float32, [2, 3, 4], recipe)
         np.testing.assert_array_equal(
-            hv.to_numpy(tensor),
+            hv.decode_to_numpy(tensor),
             np.arange(24, dtype=np.float32).reshape((2, 3, 4), order="F"),
         )
         # Orders must be Permutations; plain sequences are rejected.
@@ -97,7 +97,7 @@ class GenerationRecipeApiTests(unittest.TestCase):
             component, seed=37, index_order=hv.Permutation([0, 1])
         )
 
-        observed = hv.to_numpy(
+        observed = hv.decode_to_numpy(
             hv.generate_tensor(hv.ScalarType.Float32, [2, 3], recipe)
         )
         np.testing.assert_array_equal(
@@ -139,15 +139,15 @@ class GenerationRecipeApiTests(unittest.TestCase):
         )
 
         np.testing.assert_array_equal(
-            hv.to_numpy(real_only),
+            hv.decode_to_numpy(real_only),
             np.asarray([2.0 + 0.0j, 2.0 + 0.0j], dtype=np.complex64),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(replicated),
+            hv.decode_to_numpy(replicated),
             np.asarray([2.0 + 2.0j, 2.0 + 2.0j], dtype=np.complex64),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(cartesian),
+            hv.decode_to_numpy(cartesian),
             np.asarray([2.0 - 3.0j, 2.0 - 3.0j], dtype=np.complex64),
         )
 
@@ -161,7 +161,7 @@ class GenerationRecipeApiTests(unittest.TestCase):
         tensor = hv.generate_tensor(hv.ScalarType.Float32, layout, recipe)
 
         np.testing.assert_array_equal(
-            hv.to_numpy(tensor),
+            hv.decode_to_numpy(tensor),
             np.asarray([[0.0, 1.0], [2.0, 3.0]], dtype=np.float32),
         )
         storage = np.frombuffer(tensor.storage, dtype=np.float32)
@@ -177,7 +177,7 @@ class GenerationRecipeApiTests(unittest.TestCase):
         )
         self.assertIs(hv.generate_at(tensor, 1, replacement), tensor)
         np.testing.assert_array_equal(
-            hv.to_numpy(tensor),
+            hv.decode_to_numpy(tensor),
             np.asarray([[0.0, 9.0], [2.0, 3.0]], dtype=np.float32),
         )
 
@@ -278,7 +278,7 @@ class GenerationRecipeApiTests(unittest.TestCase):
             bytes([0x21]),
         )
         self.assertEqual(len(tensor.storage), 1)
-        self.assertEqual(hv.to_numpy(tensor).dtype, np.dtype(np.float32))
+        self.assertEqual(hv.decode_to_numpy(tensor).dtype, np.dtype(np.float32))
 
     def test_only_canonical_index_order_name_is_exposed(self):
         self.assertFalse(hasattr(hv, "LogicalIndexOrder"))

@@ -26,8 +26,12 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
                     options.compute_frobenius = detailed
                     options.max_reported_mismatches = 0
                     report = hv.compare(
-                        hv.from_numpy(np.asarray([observed], dtype=np.float32)),
-                        hv.from_numpy(np.asarray([expected], dtype=np.float32)),
+                        hv.copy_from_numpy(
+                            np.asarray([observed], dtype=np.float32), layout="compact"
+                        ),
+                        hv.copy_from_numpy(
+                            np.asarray([expected], dtype=np.float32), layout="compact"
+                        ),
                         options,
                     )
                     self.assertEqual(report.passed, difference <= tolerance)
@@ -67,14 +71,22 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
                         options.compute_frobenius = detailed
                         options.max_reported_mismatches = 0
                         report = hv.compare(
-                            hv.from_numpy(np.asarray([a], dtype=dtype)),
-                            hv.from_numpy(np.asarray([b], dtype=dtype)),
+                            hv.copy_from_numpy(
+                                np.asarray([a], dtype=dtype), layout="compact"
+                            ),
+                            hv.copy_from_numpy(
+                                np.asarray([b], dtype=dtype), layout="compact"
+                            ),
                             options,
                         )
                         self.assertEqual(report.passed, legacy)
 
-        complex_observed = hv.from_numpy(np.asarray([0.09 + 0.09j], dtype=np.complex64))
-        complex_expected = hv.from_numpy(np.asarray([0.0 + 0.0j], dtype=np.complex64))
+        complex_observed = hv.copy_from_numpy(
+            np.asarray([0.09 + 0.09j], dtype=np.complex64), layout="compact"
+        )
+        complex_expected = hv.copy_from_numpy(
+            np.asarray([0.0 + 0.0j], dtype=np.complex64), layout="compact"
+        )
         options = hv.ComparisonOptions()
         options.relative_tolerance = 0.1
         options.elementwise_tolerance_model = (
@@ -91,8 +103,12 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
         options.all_close = False
         options.compute_elementwise_statistics = False
         options.equal_nans = True
-        expected = hv.from_numpy(np.array([3.0, np.inf, np.nan, 4.0]))
-        observed = hv.from_numpy(np.array([0.0, np.inf, np.nan, 4.0]))
+        expected = hv.copy_from_numpy(
+            np.array([3.0, np.inf, np.nan, 4.0]), layout="compact"
+        )
+        observed = hv.copy_from_numpy(
+            np.array([0.0, np.inf, np.nan, 4.0]), layout="compact"
+        )
 
         report = hv.compare(observed, expected, options)
         self.assertEqual(report.compared, 4)
@@ -149,8 +165,8 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
                         options.complex_comparison_mode = mode
                         options.relative_frobenius_tolerance = 0.75
                         report = hv.compare(
-                            hv.from_numpy(observed_array),
-                            hv.from_numpy(expected_array),
+                            hv.copy_from_numpy(observed_array, layout="compact"),
+                            hv.copy_from_numpy(expected_array, layout="compact"),
                             options,
                         )
                         self.assertLessEqual(
@@ -172,14 +188,14 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
         options.non_finite_values_invalidate_relative_norms = True
 
         boundary = hv.compare(
-            hv.from_numpy(np.asarray([2.0], dtype=np.float64)),
-            hv.from_numpy(np.asarray([1.0], dtype=np.float64)),
+            hv.copy_from_numpy(np.asarray([2.0], dtype=np.float64), layout="compact"),
+            hv.copy_from_numpy(np.asarray([1.0], dtype=np.float64), layout="compact"),
             options,
         )
         self.assertEqual(boundary.relative_frobenius_error, 1.0)
         self.assertTrue(boundary.passed)
 
-        zero = hv.from_numpy(np.asarray([0.0], dtype=np.float64))
+        zero = hv.copy_from_numpy(np.asarray([0.0], dtype=np.float64), layout="compact")
         zero_result = hv.compare(zero, zero, options)
         self.assertTrue(np.isnan(zero_result.relative_frobenius_error))
         self.assertTrue(np.isnan(zero_result.relative_maximum_error))
@@ -188,8 +204,8 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
     def test_complex_allclose_modes_match_numpy_magnitude_policy(self):
         observed_values = np.asarray([1.0 + 1.0j], dtype=np.complex128)
         expected_values = np.asarray([0.0 + 0.0j], dtype=np.complex128)
-        observed = hv.from_numpy(observed_values)
-        expected = hv.from_numpy(expected_values)
+        observed = hv.copy_from_numpy(observed_values, layout="compact")
+        expected = hv.copy_from_numpy(expected_values, layout="compact")
 
         magnitude = hv.allclose_comparison_options(1.0, 0.0, equal_nans=False)
         self.assertEqual(
@@ -214,13 +230,13 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
         boundary_expected_values = np.asarray([3.0 + 4.0j], dtype=np.complex128)
         boundary = hv.allclose_comparison_options(0.0, 1.0, equal_nans=False)
         boundary_result = hv.compare(
-            hv.from_numpy(boundary_observed_values),
-            hv.from_numpy(boundary_expected_values),
+            hv.copy_from_numpy(boundary_observed_values, layout="compact"),
+            hv.copy_from_numpy(boundary_expected_values, layout="compact"),
             boundary,
         )
         reverse_result = hv.compare(
-            hv.from_numpy(boundary_expected_values),
-            hv.from_numpy(boundary_observed_values),
+            hv.copy_from_numpy(boundary_expected_values, layout="compact"),
+            hv.copy_from_numpy(boundary_observed_values, layout="compact"),
             boundary,
         )
         self.assertEqual(
@@ -246,19 +262,23 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
             ),
         )
 
-        nan_observed = hv.from_numpy(
-            np.asarray([complex(np.nan, 1.0)], dtype=np.complex128)
+        nan_observed = hv.copy_from_numpy(
+            np.asarray([complex(np.nan, 1.0)], dtype=np.complex128), layout="compact"
         )
-        nan_expected = hv.from_numpy(
-            np.asarray([complex(1.0, np.nan)], dtype=np.complex128)
+        nan_expected = hv.copy_from_numpy(
+            np.asarray([complex(1.0, np.nan)], dtype=np.complex128), layout="compact"
         )
         equal_nan = hv.allclose_comparison_options(0.0, 0.0, True)
         nan_result = hv.compare(nan_observed, nan_expected, equal_nan)
         self.assertTrue(nan_result.passed)
         self.assertEqual(nan_result.matched_nans, 1)
 
-        search_observed = hv.from_numpy(np.asarray([0.09 + 0.09j], dtype=np.complex128))
-        search_expected = hv.from_numpy(np.asarray([0.0 + 0.0j], dtype=np.complex128))
+        search_observed = hv.copy_from_numpy(
+            np.asarray([0.09 + 0.09j], dtype=np.complex128), layout="compact"
+        )
+        search_expected = hv.copy_from_numpy(
+            np.asarray([0.0 + 0.0j], dtype=np.complex128), layout="compact"
+        )
         self.assertIsNone(
             hv.find_allclose_tolerance(
                 search_observed,
@@ -330,18 +350,18 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
         ]
         for scalar_type in real_types:
             with self.subTest(scalar_type=scalar_type):
-                observed = hv.from_numpy_converted(
+                observed = hv.copy_from_numpy_converted(
                     np.tile(real_values, real_values.size),
                     scalar_type,
                     CAST,
                 )
-                expected = hv.from_numpy_converted(
+                expected = hv.copy_from_numpy_converted(
                     np.repeat(real_values, real_values.size),
                     scalar_type,
                     CAST,
                 )
-                observed_values = hv.to_numpy_as(observed, np.float64)
-                expected_values = hv.to_numpy_as(expected, np.float64)
+                observed_values = hv.decode_to_numpy(observed, np.float64)
+                expected_values = hv.decode_to_numpy(expected, np.float64)
                 options = hv.allclose_comparison_options(
                     absolute_tolerance=1e-8, relative_tolerance=1e-5, equal_nans=False
                 )
@@ -383,18 +403,18 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
             hv.ScalarType.ComplexFloat64,
         ]:
             with self.subTest(scalar_type=scalar_type):
-                observed = hv.from_numpy_converted(
+                observed = hv.copy_from_numpy_converted(
                     np.tile(complex_values, complex_values.size),
                     scalar_type,
                     CAST,
                 )
-                expected = hv.from_numpy_converted(
+                expected = hv.copy_from_numpy_converted(
                     np.repeat(complex_values, complex_values.size),
                     scalar_type,
                     CAST,
                 )
-                observed_values = hv.to_numpy_as(observed, np.complex128)
-                expected_values = hv.to_numpy_as(expected, np.complex128)
+                observed_values = hv.decode_to_numpy(observed, np.complex128)
+                expected_values = hv.decode_to_numpy(expected, np.complex128)
                 options = hv.allclose_comparison_options(
                     absolute_tolerance=1e-8, relative_tolerance=1e-5, equal_nans=False
                 )
@@ -422,8 +442,8 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
             observed_values = np.asarray([0, 1, 2, 3], dtype=dtype)
             expected_values = np.asarray([0, 1, 7, 3], dtype=dtype)
             report = hv.compare(
-                hv.from_numpy_converted(observed_values, scalar_type, CAST),
-                hv.from_numpy_converted(expected_values, scalar_type, CAST),
+                hv.copy_from_numpy_converted(observed_values, scalar_type, CAST),
+                hv.copy_from_numpy_converted(expected_values, scalar_type, CAST),
                 hv.ComparisonOptions(),
             )
             self.assertEqual(
@@ -432,8 +452,12 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
             )
 
     def test_explicit_tolerance_uses_numpy_boundary(self):
-        observed = hv.from_numpy(np.asarray([1.02, 0.0], dtype=np.float32))
-        expected = hv.from_numpy(np.asarray([1.0, 1.0], dtype=np.float32))
+        observed = hv.copy_from_numpy(
+            np.asarray([1.02, 0.0], dtype=np.float32), layout="compact"
+        )
+        expected = hv.copy_from_numpy(
+            np.asarray([1.0, 1.0], dtype=np.float32), layout="compact"
+        )
 
         defaults = hv.allclose_comparison_options(
             absolute_tolerance=1e-8, relative_tolerance=1e-5, equal_nans=False
@@ -450,8 +474,12 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
 
         exact_boundary = hv.allclose_comparison_options(0.0, 1.0, equal_nans=False)
         exact_boundary.compute_frobenius = False
-        boundary_observed = hv.from_numpy(np.asarray([0.0], dtype=np.float32))
-        boundary_expected = hv.from_numpy(np.asarray([1.0], dtype=np.float32))
+        boundary_observed = hv.copy_from_numpy(
+            np.asarray([0.0], dtype=np.float32), layout="compact"
+        )
+        boundary_expected = hv.copy_from_numpy(
+            np.asarray([1.0], dtype=np.float32), layout="compact"
+        )
         self.assertTrue(
             hv.compare(boundary_observed, boundary_expected, exact_boundary).passed
         )
@@ -481,21 +509,35 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
                 )
                 options.compute_frobenius = False
                 accepted = hv.compare(
-                    hv.from_numpy(np.asarray([base], dtype=dtype)),
-                    hv.from_numpy(np.asarray([base + accepted_delta], dtype=dtype)),
+                    hv.copy_from_numpy(
+                        np.asarray([base], dtype=dtype), layout="compact"
+                    ),
+                    hv.copy_from_numpy(
+                        np.asarray([base + accepted_delta], dtype=dtype),
+                        layout="compact",
+                    ),
                     options,
                 )
                 rejected = hv.compare(
-                    hv.from_numpy(np.asarray([base], dtype=dtype)),
-                    hv.from_numpy(np.asarray([base + rejected_delta], dtype=dtype)),
+                    hv.copy_from_numpy(
+                        np.asarray([base], dtype=dtype), layout="compact"
+                    ),
+                    hv.copy_from_numpy(
+                        np.asarray([base + rejected_delta], dtype=dtype),
+                        layout="compact",
+                    ),
                     options,
                 )
                 self.assertTrue(accepted.passed)
                 self.assertFalse(rejected.passed)
 
     def test_float32_policy_rejects_opposite_signs_near_zero(self):
-        observed = hv.from_numpy(np.asarray([-0.0001, -0.0002], dtype=np.float32))
-        expected = hv.from_numpy(np.asarray([0.0001, 0.0002], dtype=np.float32))
+        observed = hv.copy_from_numpy(
+            np.asarray([-0.0001, -0.0002], dtype=np.float32), layout="compact"
+        )
+        expected = hv.copy_from_numpy(
+            np.asarray([0.0001, 0.0002], dtype=np.float32), layout="compact"
+        )
         options = hv.allclose_comparison_options(0.0002, 0.0004, equal_nans=False)
         options.compute_frobenius = False
         report = hv.compare(observed, expected, options)
@@ -503,8 +545,12 @@ class ComparisonToleranceTests(unittest.TestCase):  # noqa: F405
         self.assertEqual(report.mismatches, 1)
 
     def test_signed_zero_matches_numpy(self):
-        observed = hv.from_numpy(np.asarray([0.0, -0.0], dtype=np.float64))
-        expected = hv.from_numpy(np.asarray([-0.0, 0.0], dtype=np.float64))
+        observed = hv.copy_from_numpy(
+            np.asarray([0.0, -0.0], dtype=np.float64), layout="compact"
+        )
+        expected = hv.copy_from_numpy(
+            np.asarray([-0.0, 0.0], dtype=np.float64), layout="compact"
+        )
         options = hv.ComparisonOptions()
         options.compute_frobenius = False
         self.assertTrue(hv.compare(observed, expected, options).passed)

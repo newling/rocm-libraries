@@ -28,7 +28,7 @@ class CodecTests(unittest.TestCase):
                     hv.Layout.contiguous_last_dimension_fastest(hv.Shape([len(raw)])),
                     pack_bits(raw, bits),
                 )
-                observed = hv.to_numpy_as(tensor, np.float32)
+                observed = hv.decode_to_numpy(tensor, np.float32)
                 expected = np.asarray(
                     [expected_value(scalar_type, value) for value in raw],
                     dtype=np.float32,
@@ -36,7 +36,7 @@ class CodecTests(unittest.TestCase):
                 self.assert_values_equal(observed, expected)
 
                 encodable = ~np.isnan(expected)
-                encoded = hv.from_numpy_converted(
+                encoded = hv.copy_from_numpy_converted(
                     expected[encodable], scalar_type, CAST
                 )
                 round_trip = unpack_bits(encoded.storage, int(encodable.sum()), bits)
@@ -52,7 +52,7 @@ class CodecTests(unittest.TestCase):
             hv.Layout.contiguous_last_dimension_fastest(hv.Shape([raw.size])),
             raw.tobytes(),
         )
-        observed = hv.to_numpy_as(tensor, np.float32)
+        observed = hv.decode_to_numpy(tensor, np.float32)
         expected = raw.view("<f2").astype(np.float32)
         self.assert_values_equal(observed, expected)
 
@@ -63,12 +63,12 @@ class CodecTests(unittest.TestCase):
             hv.Layout.contiguous_last_dimension_fastest(hv.Shape([raw.size])),
             raw.tobytes(),
         )
-        observed = hv.to_numpy_as(tensor, np.float32)
+        observed = hv.decode_to_numpy(tensor, np.float32)
         expected_bits = raw.astype("<u4") << 16
         expected = expected_bits.view("<f4")
         self.assert_values_equal(observed, expected)
 
-        encoded = hv.from_numpy_converted(expected, hv.ScalarType.BFloat16, CAST)
+        encoded = hv.copy_from_numpy_converted(expected, hv.ScalarType.BFloat16, CAST)
         encoded_raw = np.frombuffer(encoded.storage, dtype="<u2")
         finite = ~np.isnan(expected)
         np.testing.assert_array_equal(encoded_raw[finite], raw[finite])
@@ -80,7 +80,7 @@ class CodecTests(unittest.TestCase):
             hv.Layout.contiguous_last_dimension_fastest(hv.Shape([len(raw)])),
             raw,
         )
-        observed = hv.to_numpy_as(tensor, np.float32)
+        observed = hv.decode_to_numpy(tensor, np.float32)
         expected = np.asarray(
             [
                 math.ldexp(1.0, -127),
@@ -101,7 +101,7 @@ class CodecTests(unittest.TestCase):
             hv.Layout.contiguous_last_dimension_fastest(hv.Shape([len(raw)])),
             raw,
         )
-        observed = hv.to_numpy_as(tensor, np.float32)
+        observed = hv.decode_to_numpy(tensor, np.float32)
         expected = np.asarray(
             [
                 0.0,
@@ -115,7 +115,7 @@ class CodecTests(unittest.TestCase):
         )
         self.assert_values_equal(observed, expected)
 
-        encoded = hv.from_numpy_converted(
+        encoded = hv.copy_from_numpy_converted(
             np.asarray([0.0, 1.75, -2.0, np.inf], dtype=np.float32),
             hv.ScalarType.E8M0Zero,
             CAST,

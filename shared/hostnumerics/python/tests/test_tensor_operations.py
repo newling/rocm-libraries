@@ -6,7 +6,7 @@ from _hostnumerics_test_support import *  # noqa: F403
 
 class TensorOperationsTests(unittest.TestCase):  # noqa: F405
     def test_tensor_clone_is_independent(self):
-        tensor = hv.from_numpy(np.arange(6, dtype=np.float32))
+        tensor = hv.copy_from_numpy(np.arange(6, dtype=np.float32), layout="compact")
         cloned = tensor.clone()
         recipe = real_generation_recipe_last_dimension_fastest(
             hv.GenerationRecipe.constant(hv.ConstantGenerationParameters(value=-17.0)),
@@ -14,13 +14,13 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
         )
         hv.generate_at(cloned, 5, recipe)
         np.testing.assert_array_equal(
-            hv.to_numpy(tensor), np.arange(6, dtype=np.float32)
+            hv.decode_to_numpy(tensor), np.arange(6, dtype=np.float32)
         )
-        self.assertEqual(hv.to_numpy(cloned)[5], -17.0)
+        self.assertEqual(hv.decode_to_numpy(cloned)[5], -17.0)
 
     def test_slice_views_share_writes_and_retain_storage(self):
         values = np.arange(120, dtype=np.float32).reshape(2, 5, 3, 4)
-        tensor = hv.from_numpy(values)
+        tensor = hv.copy_from_numpy(values, layout="compact")
         view = tensor[:, ::2, -1, :]
         recipe = real_generation_recipe_last_dimension_fastest(
             hv.GenerationRecipe.constant(hv.ConstantGenerationParameters(value=-17.0)),
@@ -28,14 +28,14 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
         )
         hv.generate_at(view, 5, recipe)
         values[0, 2, 2, 1] = -17.0
-        np.testing.assert_array_equal(hv.to_numpy(tensor), values)
+        np.testing.assert_array_equal(hv.decode_to_numpy(tensor), values)
 
         hv.generate_at(tensor, 119, recipe)
         values[1, 4, 2, 3] = -17.0
-        np.testing.assert_array_equal(hv.to_numpy(view), values[:, ::2, -1, :])
+        np.testing.assert_array_equal(hv.decode_to_numpy(view), values[:, ::2, -1, :])
         del tensor
         gc.collect()
-        np.testing.assert_array_equal(hv.to_numpy(view), values[:, ::2, -1, :])
+        np.testing.assert_array_equal(hv.decode_to_numpy(view), values[:, ::2, -1, :])
         hv.generate_at(view, 0, recipe)
         self.assertEqual(view[0, 0, 0].item(), -17.0)
 
@@ -47,15 +47,15 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
         ):
             with self.subTest(scalar_type=scalar_type):
                 values = np.resize(np.asarray(samples, dtype=np.float32), 100)
-                tensor = hv.from_numpy_converted(
+                tensor = hv.copy_from_numpy_converted(
                     values.reshape(2, 5, 2, 5), scalar_type, CAST
                 )
-                expected = hv.to_numpy(tensor)
+                expected = hv.decode_to_numpy(tensor)
                 original_storage = tensor.storage
                 view = tensor[:, ::2, -1, :]
                 self.assertEqual(view.offset, 5)
                 np.testing.assert_array_equal(
-                    hv.to_numpy(view), expected[:, ::2, -1, :]
+                    hv.decode_to_numpy(view), expected[:, ::2, -1, :]
                 )
                 recipe = real_generation_recipe_last_dimension_fastest(
                     hv.GenerationRecipe.constant(
@@ -65,7 +65,7 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
                 )
                 hv.generate_at(view, 0, recipe)
                 expected[0, 0, 1, 0] = 2
-                np.testing.assert_array_equal(hv.to_numpy(tensor), expected)
+                np.testing.assert_array_equal(hv.decode_to_numpy(tensor), expected)
                 bits = hv.scalar_type_info(scalar_type).storage_bits
                 changed_bits = range(5 * bits, 6 * bits)
                 updated_storage = tensor.storage
@@ -78,7 +78,7 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
 
     def test_iterated_row_shares_storage_for_writes(self):
         values = np.arange(24, dtype=np.float32).reshape(4, 6)[::-2, ::-2]
-        tensor = hv.Tensor.from_numpy(values)
+        tensor = hv.copy_from_numpy(values, layout="preserve")
         first = next(iter(tensor))
         recipe = real_generation_recipe_last_dimension_fastest(
             hv.GenerationRecipe.constant(hv.ConstantGenerationParameters(value=-17.0)),
@@ -89,7 +89,7 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
 
     def test_new_axes_share_storage_for_writes(self):
         values = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
-        tensor = hv.Tensor.from_numpy(values)
+        tensor = hv.copy_from_numpy(values, layout="preserve")
         recipe = real_generation_recipe_last_dimension_fastest(
             hv.GenerationRecipe.constant(hv.ConstantGenerationParameters(value=-17.0)),
             seed=0,
@@ -99,10 +99,10 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
 
     def test_arithmetic_on_a_sliced_tensor(self):
         values = np.arange(120, dtype=np.float32).reshape(2, 5, 3, 4)
-        tensor = hv.from_numpy(values)
+        tensor = hv.copy_from_numpy(values, layout="compact")
         view = tensor[:, ::2, -1, :]
         np.testing.assert_array_equal(
-            hv.to_numpy(view * 2.0 + 1.0), values[:, ::2, -1, :] * 2.0 + 1.0
+            hv.decode_to_numpy(view * 2.0 + 1.0), values[:, ::2, -1, :] * 2.0 + 1.0
         )
 
     def test_tensor_arithmetic_matches_numpy(self):
@@ -114,8 +114,8 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
             [[[0.25, 1.1], [-3.5, 2.25]], [[4.0, -0.5], [1.75, 3.0]]],
             dtype=np.float32,
         )
-        x = hv.from_numpy(x_values)
-        y = hv.from_numpy_converted(y_source, hv.ScalarType.BFloat16, CAST)
+        x = hv.copy_from_numpy(x_values, layout="compact")
+        y = hv.copy_from_numpy_converted(y_source, hv.ScalarType.BFloat16, CAST)
         result = hv.add(
             hv.multiply(
                 x,
@@ -140,16 +140,18 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
             value = np.float32(value + np.float32(0.5) * np.float32(x_values[index]))
             value = np.float32(value + np.float32(-1.25) * y_values[index])
             expected[index] = value
-        np.testing.assert_array_equal(hv.to_numpy(result), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(result), expected)
 
         y_only = hv.multiply(y, 3.0, output_type=None, compute_type=None)
         self.assertEqual(y_only.type, hv.ScalarType.BFloat16)
         np.testing.assert_array_equal(
-            hv.to_numpy(y_only),
+            hv.decode_to_numpy(y_only),
             quantize_bfloat16(np.float32(3.0) * y_values),
         )
 
-        scalar_coefficient = hv.from_numpy(np.asarray(2.0, dtype=np.float32))
+        scalar_coefficient = hv.copy_from_numpy(
+            np.asarray(2.0, dtype=np.float32), layout="compact"
+        )
         tensor_scaled = hv.multiply(
             x,
             scalar_coefficient,
@@ -157,24 +159,26 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
             compute_type=hv.ScalarType.Float32,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(tensor_scaled), np.float32(2.0) * x_values
+            hv.decode_to_numpy(tensor_scaled), np.float32(2.0) * x_values
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(hv.multiply(x, x, output_type=None, compute_type=None)),
+            hv.decode_to_numpy(hv.multiply(x, x, output_type=None, compute_type=None)),
             x_values * x_values,
         )
 
-        float_values = hv.from_numpy(np.asarray([1.0, 2.0], dtype=np.float32))
+        float_values = hv.copy_from_numpy(
+            np.asarray([1.0, 2.0], dtype=np.float32), layout="compact"
+        )
         np.testing.assert_array_equal(
-            hv.to_numpy(2.0 * float_values + 1.0),
+            hv.decode_to_numpy(2.0 * float_values + 1.0),
             np.asarray([3.0, 5.0], dtype=np.float32),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(1.0 + float_values),
+            hv.decode_to_numpy(1.0 + float_values),
             np.asarray([2.0, 3.0], dtype=np.float32),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(
+            hv.decode_to_numpy(
                 hv.subtract(
                     float_values, np.float32(0.5), output_type=None, compute_type=None
                 ),
@@ -182,31 +186,35 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
             np.asarray([0.5, 1.5], dtype=np.float32),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(10.0 - float_values * 2.0 - 1.0),
+            hv.decode_to_numpy(10.0 - float_values * 2.0 - 1.0),
             np.asarray([7.0, 5.0], dtype=np.float32),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(-float_values),
+            hv.decode_to_numpy(-float_values),
             np.asarray([-1.0, -2.0], dtype=np.float32),
         )
 
         # The low bits must survive Python scalar conversion before the
         # operation's documented Int32 modulo conversion is applied.
         large_integer = 2**53 + 1
-        integer_value = hv.from_numpy(np.asarray(0, dtype=np.int32))
+        integer_value = hv.copy_from_numpy(
+            np.asarray(0, dtype=np.int32), layout="compact"
+        )
         self.assertEqual((integer_value + large_integer).item(), 1)
-        integer_values = hv.from_numpy(np.asarray([1, 2], dtype=np.int32))
+        integer_values = hv.copy_from_numpy(
+            np.asarray([1, 2], dtype=np.int32), layout="compact"
+        )
         integer_plus_fraction = integer_values + np.float64(1.75)
         self.assertEqual(integer_plus_fraction.type, hv.ScalarType.Int32)
         np.testing.assert_array_equal(
-            hv.to_numpy(integer_plus_fraction),
+            hv.decode_to_numpy(integer_plus_fraction),
             np.asarray([2, 3], dtype=np.int32),
         )
 
         with self.assertRaises(RuntimeError):
             hv.add(x, y, output_type=None, compute_type=None)
 
-        packed = hv.from_numpy_converted(
+        packed = hv.copy_from_numpy_converted(
             np.asarray([0.5, 1.0, -1.5, 3.0], dtype=np.float32),
             hv.ScalarType.Float4E2M1,
             CAST,
@@ -218,7 +226,7 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
             compute_type=hv.ScalarType.Float32,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(packed_product),
+            hv.decode_to_numpy(packed_product),
             np.asarray([1.0, 2.0, -3.0, 6.0], dtype=np.float32),
         )
 
@@ -231,7 +239,7 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
         self.assertEqual(contiguous.strides, [2, 1])
         self.assertEqual(contiguous.offset, 0)
         np.testing.assert_array_equal(
-            hv.to_numpy(contiguous),
+            hv.decode_to_numpy(contiguous),
             np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32),
         )
 
@@ -239,36 +247,44 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
         row = np.asarray([[10.0, 20.0, 30.0]], dtype=np.float32)
         broadcast = hv.add(
             hv.multiply(
-                hv.from_numpy(column), 2.0, output_type=None, compute_type=None
+                hv.copy_from_numpy(column, layout="compact"),
+                2.0,
+                output_type=None,
+                compute_type=None,
             ),
-            hv.multiply(hv.from_numpy(row), -1.0, output_type=None, compute_type=None),
+            hv.multiply(
+                hv.copy_from_numpy(row, layout="compact"),
+                -1.0,
+                output_type=None,
+                compute_type=None,
+            ),
             output_type=None,
             compute_type=None,
         )
-        np.testing.assert_array_equal(hv.to_numpy(broadcast), 2.0 * column - row)
+        np.testing.assert_array_equal(hv.decode_to_numpy(broadcast), 2.0 * column - row)
 
         empty = hv.add(
-            hv.from_numpy(np.empty((0, 3), dtype=np.float32)),
-            hv.from_numpy(row),
+            hv.copy_from_numpy(np.empty((0, 3), dtype=np.float32), layout="compact"),
+            hv.copy_from_numpy(row, layout="compact"),
             output_type=None,
             compute_type=None,
         )
         self.assertEqual(empty.shape, [0, 3])
 
         activation_values = np.asarray([-2.0, -0.5, 0.0, 2.0], dtype=np.float32)
-        activation_input = hv.from_numpy(activation_values)
+        activation_input = hv.copy_from_numpy(activation_values, layout="compact")
         np.testing.assert_array_equal(
-            hv.to_numpy(hv.relu(activation_input)),
+            hv.decode_to_numpy(hv.relu(activation_input)),
             np.maximum(activation_values, 0.0),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(hv.clip(activation_input, -1.0, 1.0)),
+            hv.decode_to_numpy(hv.clip(activation_input, -1.0, 1.0)),
             np.clip(activation_values, -1.0, 1.0),
         )
 
     def test_named_activations_match_numpy(self):
         values = np.asarray([-2.0, -0.5, 0.0, 2.0], dtype=np.float64)
-        input_tensor = hv.from_numpy(values)
+        input_tensor = hv.copy_from_numpy(values, layout="compact")
         sigmoid = 1.0 / (1.0 + np.exp(-values))
         cases = (
             ("absolute", {}, np.abs(values)),
@@ -299,12 +315,12 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
                 output = getattr(hv, name)(input_tensor, **parameters)
                 self.assertEqual(output.type, hv.ScalarType.Float64)
                 np.testing.assert_allclose(
-                    hv.to_numpy(output), expected, rtol=1e-14, atol=1e-14
+                    hv.decode_to_numpy(output), expected, rtol=1e-14, atol=1e-14
                 )
 
     def test_native_operation_direct_bindings(self):
         values = np.arange(6, dtype=np.float32).reshape(2, 3)
-        input_tensor = hv.from_numpy(values)
+        input_tensor = hv.copy_from_numpy(values, layout="compact")
         reduction = hv.reference_reduce(
             input_tensor,
             [1],
@@ -313,7 +329,7 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
             hv.ScalarType.Float32,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(reduction),
+            hv.decode_to_numpy(reduction),
             np.sum(values, axis=1, dtype=np.float32),
         )
 
@@ -326,7 +342,7 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
             hv.ScalarType.Float32,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(reduction_output),
+            hv.decode_to_numpy(reduction_output),
             np.sum(values, axis=1, dtype=np.float32),
         )
 
@@ -350,7 +366,7 @@ class TensorOperationsTests(unittest.TestCase):  # noqa: F405
             index_order=hv.Permutation([0]),
         )
         sparse = hv.apply_structured_sparsity(
-            hv.from_numpy(np.arange(1, 9, dtype=np.float32)),
+            hv.copy_from_numpy(np.arange(1, 9, dtype=np.float32), layout="compact"),
             pattern,
             emit_two_of_four_metadata=False,
         )

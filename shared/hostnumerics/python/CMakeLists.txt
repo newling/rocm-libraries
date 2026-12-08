@@ -52,10 +52,11 @@ set_target_properties(
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/hostnumerics"
 )
 
-file(GENERATE
-    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/hostnumerics/__init__.py"
-    INPUT "${CMAKE_CURRENT_SOURCE_DIR}/hostnumerics/__init__.py"
-)
+set(hostnumerics_python_files hostnumerics/__init__.py hostnumerics/_numpy.py)
+foreach(file IN LISTS hostnumerics_python_files)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${file}"
+        INPUT "${CMAKE_CURRENT_SOURCE_DIR}/${file}")
+endforeach()
 
 if(HOSTNUMERICS_BUILD_TESTING)
     add_test(
@@ -98,7 +99,7 @@ install(
     COMPONENT python
 )
 install(
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/hostnumerics/__init__.py"
+    FILES ${hostnumerics_python_files}
     DESTINATION "${HOSTNUMERICS_PYTHON_INSTALL_DIR}"
     COMPONENT python
 )

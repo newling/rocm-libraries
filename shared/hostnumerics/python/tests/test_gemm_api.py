@@ -13,7 +13,9 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
         self.assertFalse(hasattr(native, "_reference_gemm_into"))
 
     def test_matmul_requires_numerical_and_execution_policy(self):
-        operand = hv.from_numpy(np.ones((2, 2), dtype=np.float64))
+        operand = hv.copy_from_numpy(
+            np.ones((2, 2), dtype=np.float64), layout="compact"
+        )
         with self.assertRaises(TypeError):
             hv.matmul(operand, operand)
         with self.assertRaises(TypeError):
@@ -48,19 +50,23 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
         expected = np.float32(np.float32(combined + bias[:, None]) * np.float32(0.25))
 
         result = reference_gemm(
-            hv.from_numpy(a_values),
-            hv.from_numpy(b_values),
-            hv.from_numpy(c_values),
+            hv.copy_from_numpy(a_values, layout="compact"),
+            hv.copy_from_numpy(b_values, layout="compact"),
+            hv.copy_from_numpy(c_values, layout="compact"),
             hv.ScalarType.Float32,
             hv.ScalarType.Float32,
             alpha=0.5,
             beta=-1.0,
-            pre_quantization_scales_a=[hv.from_numpy(pre_scale_a[:, None])],
-            pre_quantization_scales_b=[hv.from_numpy(pre_scale_b)],
-            scale_alpha=hv.from_numpy(scale_alpha[:, None]),
-            scale_a=hv.from_numpy(scale_a[:, None]),
-            scale_b=hv.from_numpy(scale_b),
-            bias=hv.from_numpy(bias[:, None]),
+            pre_quantization_scales_a=[
+                hv.copy_from_numpy(pre_scale_a[:, None], layout="compact")
+            ],
+            pre_quantization_scales_b=[
+                hv.copy_from_numpy(pre_scale_b, layout="compact")
+            ],
+            scale_alpha=hv.copy_from_numpy(scale_alpha[:, None], layout="compact"),
+            scale_a=hv.copy_from_numpy(scale_a[:, None], layout="compact"),
+            scale_b=hv.copy_from_numpy(scale_b, layout="compact"),
+            bias=hv.copy_from_numpy(bias[:, None], layout="compact"),
             output_scale=0.25,
             backend=hv.GemmBackend.Blocked,
             compute_type_a=None,
@@ -74,7 +80,7 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             conjugate_b=False,
             output_layout=None,
         )
-        np.testing.assert_array_equal(hv.to_numpy(result), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(result), expected)
 
     def test_gemm_api_requires_explicit_c(self):
         self.assertFalse(hasattr(hv, "GemmOptions"))
@@ -85,10 +91,10 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
 
         a_values = np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
         b_values = np.asarray([[5.0], [6.0]], dtype=np.float32)
-        operand_a = hv.from_numpy(a_values)
-        operand_b = hv.from_numpy(b_values)
+        operand_a = hv.copy_from_numpy(a_values, layout="compact")
+        operand_b = hv.copy_from_numpy(b_values, layout="compact")
         np.testing.assert_array_equal(
-            hv.to_numpy(
+            hv.decode_to_numpy(
                 reference_gemm(
                     operand_a,
                     operand_b,
@@ -133,10 +139,10 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             )
 
     def test_gemm_coefficients_accept_native_and_rank_zero_values(self):
-        a = hv.from_numpy(np.asarray([[2.0]], dtype=np.float32))
-        b = hv.from_numpy(np.asarray([[3.0]], dtype=np.float32))
-        c = hv.from_numpy(np.asarray([[5.0]], dtype=np.float32))
-        alpha = hv.from_numpy(np.asarray(4.0, dtype=np.float32))
+        a = hv.copy_from_numpy(np.asarray([[2.0]], dtype=np.float32), layout="compact")
+        b = hv.copy_from_numpy(np.asarray([[3.0]], dtype=np.float32), layout="compact")
+        c = hv.copy_from_numpy(np.asarray([[5.0]], dtype=np.float32), layout="compact")
+        alpha = hv.copy_from_numpy(np.asarray(4.0, dtype=np.float32), layout="compact")
 
         result = reference_gemm(
             a,
@@ -159,7 +165,7 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             output_layout=None,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(result), np.asarray([[34.0]], dtype=np.float32)
+            hv.decode_to_numpy(result), np.asarray([[34.0]], dtype=np.float32)
         )
 
         with self.assertRaisesRegex(RuntimeError, "rank-zero"):
@@ -185,8 +191,12 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             )
 
     def test_gemm_options_apply_operand_quantization_and_block_scales(self):
-        operand_a = hv.from_numpy(np.full((1, 8), 1.5, dtype=np.float32))
-        operand_b = hv.from_numpy(np.full((8, 1), 2.0, dtype=np.float32))
+        operand_a = hv.copy_from_numpy(
+            np.full((1, 8), 1.5, dtype=np.float32), layout="compact"
+        )
+        operand_b = hv.copy_from_numpy(
+            np.full((8, 1), 2.0, dtype=np.float32), layout="compact"
+        )
         result = reference_gemm(
             operand_a,
             operand_b,
@@ -196,16 +206,26 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             compute_type_a=hv.ScalarType.Float16,
             compute_type_b=hv.ScalarType.BFloat16,
             pre_quantization_scales_a=[
-                hv.from_numpy(np.asarray([2.0], dtype=np.float32))
+                hv.copy_from_numpy(
+                    np.asarray([2.0], dtype=np.float32), layout="compact"
+                )
             ],
             pre_quantization_scales_b=[
-                hv.from_numpy(np.asarray([0.5], dtype=np.float32))
+                hv.copy_from_numpy(
+                    np.asarray([0.5], dtype=np.float32), layout="compact"
+                )
             ],
             block_scale_a=hv.MatmulBlockScale(
-                hv.from_numpy(np.asarray([[2.0, 4.0]], dtype=np.float32)), 4
+                hv.copy_from_numpy(
+                    np.asarray([[2.0, 4.0]], dtype=np.float32), layout="compact"
+                ),
+                4,
             ),
             block_scale_b=hv.MatmulBlockScale(
-                hv.from_numpy(np.asarray([[3.0, 5.0]], dtype=np.float32)), 4
+                hv.copy_from_numpy(
+                    np.asarray([[3.0, 5.0]], dtype=np.float32), layout="compact"
+                ),
+                4,
             ),
             alpha=1.0,
             beta=0.0,
@@ -220,7 +240,7 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             output_layout=None,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(result), np.asarray([[312.0]], dtype=np.float32)
+            hv.decode_to_numpy(result), np.asarray([[312.0]], dtype=np.float32)
         )
 
     def test_gemm_options_conjugate_operands(self):
@@ -229,8 +249,8 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             dtype=np.complex64,
         )
         b_values = np.asarray([[2.0 - 1.0j], [0.5 + 2.0j]], dtype=np.complex64)
-        operand_a = hv.from_numpy(a_values)
-        operand_b = hv.from_numpy(b_values)
+        operand_a = hv.copy_from_numpy(a_values, layout="compact")
+        operand_b = hv.copy_from_numpy(b_values, layout="compact")
         result = reference_gemm(
             operand_a,
             operand_b,
@@ -252,7 +272,7 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             output_layout=None,
         )
         np.testing.assert_allclose(
-            hv.to_numpy(result),
+            hv.decode_to_numpy(result),
             np.conjugate(a_values) @ b_values,
             rtol=1e-6,
             atol=1e-6,
@@ -262,8 +282,8 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
         a_values = np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
         b_values = np.asarray([[5.0, 6.0, 7.0], [8.0, 9.0, 10.0]], dtype=np.float32)
         output_layout = hv.Layout(hv.Shape([2, 3]), [9, 2], 1)
-        operand_a = hv.from_numpy(a_values)
-        operand_b = hv.from_numpy(b_values)
+        operand_a = hv.copy_from_numpy(a_values, layout="compact")
+        operand_b = hv.copy_from_numpy(b_values, layout="compact")
         c = hv.Tensor(hv.ScalarType.Float32, hv.Shape([2, 3]))
         result = hv.Tensor(hv.ScalarType.Float32, output_layout)
         reference_gemm_into(
@@ -286,7 +306,7 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             conjugate_b=False,
         )
         expected = a_values @ b_values
-        np.testing.assert_array_equal(hv.to_numpy(result), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(result), expected)
         self.assertEqual(result.strides, [9, 2])
         self.assertEqual(result.offset, 1)
 
@@ -310,7 +330,7 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             conjugate_a=False,
             conjugate_b=False,
         )
-        np.testing.assert_array_equal(hv.to_numpy(automatic), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(automatic), expected)
 
         storage = np.frombuffer(result.storage, dtype=np.float32)
         expected_storage = np.zeros(15, dtype=np.float32)
@@ -322,9 +342,9 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
         b = np.asarray([[5.0, 6.0], [7.0, 8.0]], dtype=np.float32)
         c = np.zeros((2, 2), dtype=np.float32)
         observed = reference_gemm(
-            hv.from_numpy(a),
-            hv.from_numpy(b),
-            hv.from_numpy(c),
+            hv.copy_from_numpy(a, layout="compact"),
+            hv.copy_from_numpy(b, layout="compact"),
+            hv.copy_from_numpy(c, layout="compact"),
             hv.ScalarType.Float32,
             hv.ScalarType.Float32,
             indices=set([0, 3]),
@@ -342,13 +362,13 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             output_layout=None,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(observed),
+            hv.decode_to_numpy(observed),
             np.asarray([[19.0, 0.0], [0.0, 50.0]], dtype=np.float32),
         )
         blocked = reference_gemm(
-            hv.from_numpy(a),
-            hv.from_numpy(b),
-            hv.from_numpy(c),
+            hv.copy_from_numpy(a, layout="compact"),
+            hv.copy_from_numpy(b, layout="compact"),
+            hv.copy_from_numpy(c, layout="compact"),
             hv.ScalarType.Float32,
             hv.ScalarType.Float32,
             indices=set([0, 3]),
@@ -366,7 +386,7 @@ class GemmApiTests(unittest.TestCase):  # noqa: F405
             output_layout=None,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(blocked),
+            hv.decode_to_numpy(blocked),
             np.asarray([[19.0, 0.0], [0.0, 50.0]], dtype=np.float32),
         )
         self.assertEqual(

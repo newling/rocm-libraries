@@ -55,8 +55,8 @@ class GemmMxOracleTests(unittest.TestCase):  # noqa: F405
         )
         selected = [0, 4, 5]
 
-        operand_a = hv.from_numpy_converted(left, hv.ScalarType.Float4E2M1, CAST)
-        operand_b = hv.from_numpy_converted(right, hv.ScalarType.Float4E2M1, CAST)
+        operand_a = hv.copy_from_numpy_converted(left, hv.ScalarType.Float4E2M1, CAST)
+        operand_b = hv.copy_from_numpy_converted(right, hv.ScalarType.Float4E2M1, CAST)
         output = hv.Tensor(hv.ScalarType.Float32, hv.Shape([2, 3]))
         result = reference_gemm_into(
             operand_a,
@@ -85,7 +85,7 @@ class GemmMxOracleTests(unittest.TestCase):  # noqa: F405
         )
         expected = np.zeros_like(expected_complete)
         expected.reshape(-1)[selected] = expected_complete.reshape(-1)[selected]
-        np.testing.assert_array_equal(hv.to_numpy(output), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(output), expected)
         self.assertIsNone(result)
 
     def test_mxfp4_scale_is_applied_after_the_complete_segment(self):
@@ -101,8 +101,8 @@ class GemmMxOracleTests(unittest.TestCase):  # noqa: F405
         output = hv.Tensor(hv.ScalarType.Float32, hv.Shape([1, 1]))
 
         result = reference_gemm_into(
-            hv.from_numpy_converted(left, hv.ScalarType.Float4E2M1, CAST),
-            hv.from_numpy_converted(right, hv.ScalarType.Float4E2M1, CAST),
+            hv.copy_from_numpy_converted(left, hv.ScalarType.Float4E2M1, CAST),
+            hv.copy_from_numpy_converted(right, hv.ScalarType.Float4E2M1, CAST),
             hv.Tensor(hv.ScalarType.Float32, hv.Shape([1, 1])),
             output,
             accumulator_type=hv.ScalarType.Float32,
@@ -121,9 +121,9 @@ class GemmMxOracleTests(unittest.TestCase):  # noqa: F405
             conjugate_b=False,
         )
 
-        self.assertTrue(np.isfinite(hv.to_numpy(output)[0, 0]))
+        self.assertTrue(np.isfinite(hv.decode_to_numpy(output)[0, 0]))
         np.testing.assert_array_equal(
-            hv.to_numpy(output), np.zeros((1, 1), dtype=np.float32)
+            hv.decode_to_numpy(output), np.zeros((1, 1), dtype=np.float32)
         )
         self.assertIsNone(result)
 
@@ -135,12 +135,14 @@ class GemmMxOracleTests(unittest.TestCase):  # noqa: F405
         scale_b = np.asarray([[2.0, 3.0], [4.0, 5.0]], dtype=np.float32)
 
         only_a = reference_gemm(
-            hv.from_numpy(left),
-            hv.from_numpy(right),
-            hv.from_numpy(initial),
+            hv.copy_from_numpy(left, layout="compact"),
+            hv.copy_from_numpy(right, layout="compact"),
+            hv.copy_from_numpy(initial, layout="compact"),
             hv.ScalarType.Float32,
             hv.ScalarType.Float32,
-            block_scale_a=hv.MatmulBlockScale(hv.from_numpy(scale_a), 2),
+            block_scale_a=hv.MatmulBlockScale(
+                hv.copy_from_numpy(scale_a, layout="compact"), 2
+            ),
             alpha=1.0,
             beta=0.0,
             compute_type_a=None,
@@ -156,17 +158,19 @@ class GemmMxOracleTests(unittest.TestCase):  # noqa: F405
             output_layout=None,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(only_a),
+            hv.decode_to_numpy(only_a),
             np.asarray([[10.0, 10.0], [18.0, 18.0]], dtype=np.float32),
         )
 
         only_b = reference_gemm(
-            hv.from_numpy(left),
-            hv.from_numpy(right),
-            hv.from_numpy(initial),
+            hv.copy_from_numpy(left, layout="compact"),
+            hv.copy_from_numpy(right, layout="compact"),
+            hv.copy_from_numpy(initial, layout="compact"),
             hv.ScalarType.Float32,
             hv.ScalarType.Float32,
-            block_scale_b=hv.MatmulBlockScale(hv.from_numpy(scale_b), 2),
+            block_scale_b=hv.MatmulBlockScale(
+                hv.copy_from_numpy(scale_b, layout="compact"), 2
+            ),
             alpha=1.0,
             beta=0.0,
             compute_type_a=None,
@@ -182,6 +186,6 @@ class GemmMxOracleTests(unittest.TestCase):  # noqa: F405
             output_layout=None,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(only_b),
+            hv.decode_to_numpy(only_b),
             np.asarray([[10.0, 18.0], [10.0, 18.0]], dtype=np.float32),
         )

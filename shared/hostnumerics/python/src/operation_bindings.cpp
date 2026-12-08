@@ -28,7 +28,8 @@ Tensor scalarFromPython(nb::handle value) {
         return tensor.deepCopy();
     }
     nb::object array = nb::module_::import_("numpy").attr("asarray")(value);
-    Tensor tensor = tensorFromNumpy(std::move(array));
+    Tensor tensor = nb::cast<Tensor>(nb::module_::import_("hostnumerics")
+                                         .attr("copy_from_numpy")(array, "layout"_a = "compact"));
     (void)tensor.item<std::complex<double>>(detail::operationLoadOptions());
     return tensor;
 }

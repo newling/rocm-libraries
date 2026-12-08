@@ -29,7 +29,7 @@ def _scalar_value(value):
 def _scalar_tensor(value, scalar_type):
     if isinstance(value, hn.Tensor):
         return value
-    return hn.from_numpy(np.asarray(value)).to(scalar_type, CAST)
+    return hn.copy_from_numpy(np.asarray(value), layout="compact").to(scalar_type, CAST)
 
 
 def _product(

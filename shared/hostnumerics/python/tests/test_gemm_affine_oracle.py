@@ -15,9 +15,9 @@ class GemmAffineOracleTests(unittest.TestCase):  # noqa: F405
                 )
                 expected = np.float32(1.5) * initial
                 observed = reference_gemm(
-                    hv.from_numpy(left),
-                    hv.from_numpy(right),
-                    hv.from_numpy(initial),
+                    hv.copy_from_numpy(left, layout="compact"),
+                    hv.copy_from_numpy(right, layout="compact"),
+                    hv.copy_from_numpy(initial, layout="compact"),
                     hv.ScalarType.Float32,
                     hv.ScalarType.Float32,
                     alpha=np.nan if reductions == 0 else 1.0,
@@ -35,7 +35,7 @@ class GemmAffineOracleTests(unittest.TestCase):  # noqa: F405
                     output_layout=None,
                 )
                 self.assertEqual(observed.shape, [rows, columns])
-                np.testing.assert_array_equal(hv.to_numpy(observed), expected)
+                np.testing.assert_array_equal(hv.decode_to_numpy(observed), expected)
 
     def test_selected_affine_reduced_precision_accumulation_rounds_each_step(self):
         left = np.asarray(
@@ -91,7 +91,7 @@ class GemmAffineOracleTests(unittest.TestCase):  # noqa: F405
 
                 self.assertEqual(observed.strides, [7, 2])
                 self.assertEqual(observed.offset, 1)
-                np.testing.assert_array_equal(hv.to_numpy(observed), expected)
+                np.testing.assert_array_equal(hv.decode_to_numpy(observed), expected)
 
     def test_selected_affine_zero_coefficients_suppress_poisoned_inputs(self):
         selected = [0, 3]
@@ -135,7 +135,7 @@ class GemmAffineOracleTests(unittest.TestCase):  # noqa: F405
             conjugate_b=False,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(alpha_zero),
+            hv.decode_to_numpy(alpha_zero),
             selected_values(2.0 * finite_initial, selected),
         )
 
@@ -165,7 +165,7 @@ class GemmAffineOracleTests(unittest.TestCase):  # noqa: F405
             conjugate_b=False,
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(beta_zero),
+            hv.decode_to_numpy(beta_zero),
             selected_values(finite_left @ finite_right, selected),
         )
 
@@ -174,9 +174,9 @@ class GemmAffineOracleTests(unittest.TestCase):  # noqa: F405
         right = (np.arange(15, dtype=np.float32).reshape(3, 5) - 4.0)[::-1, ::-1]
         initial = np.arange(20, dtype=np.float32).reshape(4, 5)[:, ::-1]
 
-        left_tensor = hv.Tensor.from_numpy(left)
-        right_tensor = hv.Tensor.from_numpy(right)
-        initial_tensor = hv.Tensor.from_numpy(initial)
+        left_tensor = hv.copy_from_numpy(left, layout="preserve")
+        right_tensor = hv.copy_from_numpy(right, layout="preserve")
+        initial_tensor = hv.copy_from_numpy(initial, layout="preserve")
         self.assertTrue(any(stride < 0 for stride in left_tensor.strides))
         self.assertTrue(any(stride < 0 for stride in right_tensor.strides))
 
@@ -202,7 +202,7 @@ class GemmAffineOracleTests(unittest.TestCase):  # noqa: F405
         )
         expected = np.float32(0.75) * (left @ right) + np.float32(-0.25) * initial
         np.testing.assert_allclose(
-            hv.to_numpy(observed), expected, rtol=1e-6, atol=1e-6
+            hv.decode_to_numpy(observed), expected, rtol=1e-6, atol=1e-6
         )
 
     def test_selected_int32_outputs_wrap_in_affine_storage(self):
@@ -226,9 +226,9 @@ class GemmAffineOracleTests(unittest.TestCase):  # noqa: F405
 
         output = hv.Tensor(hv.ScalarType.Int32, output_layout)
         result = reference_gemm_into(
-            hv.from_numpy(left),
-            hv.from_numpy(right),
-            hv.from_numpy(initial),
+            hv.copy_from_numpy(left, layout="compact"),
+            hv.copy_from_numpy(right, layout="compact"),
+            hv.copy_from_numpy(initial, layout="compact"),
             output,
             accumulator_type=hv.ScalarType.Int32,
             alpha=alpha,
@@ -251,7 +251,7 @@ class GemmAffineOracleTests(unittest.TestCase):  # noqa: F405
         )
         expected = np.zeros_like(complete_expected)
         expected.reshape(-1)[selected] = complete_expected.reshape(-1)[selected]
-        np.testing.assert_array_equal(hv.to_numpy(output), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(output), expected)
 
         expected_storage = np.zeros(11, dtype=np.int32)
         expected_storage[[3, 8]] = complete_expected.reshape(-1)[selected]

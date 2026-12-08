@@ -15,7 +15,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
             ),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(serial),
+            hv.decode_to_numpy(serial),
             np.arange(6, dtype=np.float32).reshape((2, 3), order="C"),
         )
 
@@ -30,7 +30,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
         )
         indices = np.arange(6, dtype=np.float32).reshape((2, 3), order="C")
         np.testing.assert_allclose(
-            hv.to_numpy(complex_values),
+            hv.decode_to_numpy(complex_values),
             np.sin(indices) + 1j * np.cos(indices),
             rtol=1e-6,
             atol=1e-6,
@@ -44,7 +44,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
             ),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(identity), np.eye(3, 4, dtype=np.float32)
+            hv.decode_to_numpy(identity), np.eye(3, 4, dtype=np.float32)
         )
 
         seed = 19
@@ -57,14 +57,14 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
             seed,
             index_order=hv.LastDimensionFastest(),
         )
-        random_values = hv.to_numpy(
+        random_values = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.ComplexFloat32,
                 [4, 4],
                 random_recipe,
             ),
         )
-        random_repeat = hv.to_numpy(
+        random_repeat = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.ComplexFloat32,
                 [4, 4],
@@ -99,7 +99,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
             ),
             seed=seed,
         )
-        selected = hv.to_numpy(
+        selected = hv.decode_to_numpy(
             hv.generate_tensor(hv.ScalarType.Float32, [2, 4], candidate_recipe),
         )
         expected = np.asarray(
@@ -123,7 +123,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
         hv.generate_at(point, 3, first_point_recipe)
         expected_point = np.zeros((2, 3, 2), dtype=np.float32)
         expected_point[0, 1, 1] = 9.0
-        np.testing.assert_array_equal(hv.to_numpy(point), expected_point)
+        np.testing.assert_array_equal(hv.decode_to_numpy(point), expected_point)
 
         last_dimension_fastest = real_generation_recipe(
             hv.GenerationRecipe.constant(hv.ConstantGenerationParameters(value=7.0)),
@@ -132,7 +132,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
         )
         hv.generate_at(point, 3, last_dimension_fastest)
         expected_point[1, 1, 0] = 7.0
-        np.testing.assert_array_equal(hv.to_numpy(point), expected_point)
+        np.testing.assert_array_equal(hv.decode_to_numpy(point), expected_point)
         with self.assertRaises(RuntimeError):
             hv.generate_at(point, point.size, last_dimension_fastest)
 
@@ -145,7 +145,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
         ).with_affine_value_mapping(
             hv.GenerationAffineValueParameters(scale=1.0, offset=1.0)
         )
-        affine = hv.to_numpy(
+        affine = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float32,
                 [2, 3, 2],
@@ -177,7 +177,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
         )
         for scalar_type, expected in maximum_cases:
             with self.subTest(scalar_type=scalar_type):
-                observed = hv.to_numpy_as(
+                observed = hv.decode_to_numpy(
                     hv.generate_tensor(scalar_type, [3], maximum_recipe),
                     np.float64 if scalar_type == hv.ScalarType.Float64 else np.float32,
                 )
@@ -185,7 +185,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
                     observed, np.full(3, expected, dtype=observed.dtype)
                 )
 
-        fp4_denormal = hv.to_numpy(
+        fp4_denormal = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float4E2M1,
                 [2],
@@ -198,7 +198,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
             fp4_denormal, np.asarray([0.5, 0.5], dtype=np.float32)
         )
 
-        nan_values = hv.to_numpy(
+        nan_values = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float8E4M3Fnuz,
                 [2],
@@ -209,7 +209,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
         )
         self.assertTrue(np.isnan(nan_values).all())
 
-        infinity = hv.to_numpy(
+        infinity = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float8E5M2,
                 [2],
@@ -223,7 +223,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
         type_range_recipe = real_generation_recipe_last_dimension_fastest(
             hv.GenerationRecipe.uniform_type_range(), seed=23
         )
-        low_precision = hv.to_numpy(
+        low_precision = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float4E2M1,
                 [64],
@@ -231,7 +231,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
             ),
         )
         self.assertTrue(np.all((-6.0 <= low_precision) & (low_precision <= 6.0)))
-        float64_range = hv.to_numpy(
+        float64_range = hv.decode_to_numpy(
             hv.generate_tensor(hv.ScalarType.Float64, [64], type_range_recipe),
         )
         self.assertTrue(np.isfinite(float64_range).all())
@@ -248,7 +248,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
             ),
             seed=23,
         )
-        unsigned_scale_values = hv.to_numpy(
+        unsigned_scale_values = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.E5M3,
                 [64],
@@ -269,14 +269,14 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
             ),
             seed=29,
         )
-        narrow = hv.to_numpy(
+        narrow = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float32,
                 [64],
                 encoded_exponent_recipe,
             ),
         )
-        narrow_repeat = hv.to_numpy(
+        narrow_repeat = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float32,
                 [64],
@@ -351,7 +351,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
         ).with_affine_value_mapping(
             hv.GenerationAffineValueParameters(scale=0.1, offset=2.0)
         )
-        scaled = hv.to_numpy(
+        scaled = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float32,
                 [64],
@@ -369,7 +369,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
         positive_component = hv.GenerationRecipe.uniform_real(
             hv.UniformRealGenerationParameters(lower=-0.5, upper=0.5)
         ).with_absolute_transform()
-        positive = hv.to_numpy(
+        positive = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float32,
                 [64],
@@ -389,7 +389,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
                 negative_when_odd=False,
             )
         )
-        alternating = hv.to_numpy(
+        alternating = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float32,
                 [2, 3, 2],
@@ -408,7 +408,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
                 negative_when_odd=True,
             )
         )
-        opposite = hv.to_numpy(
+        opposite = hv.decode_to_numpy(
             hv.generate_tensor(
                 hv.ScalarType.Float32,
                 [2, 3],
@@ -444,17 +444,19 @@ class PermutationGenerationTests(unittest.TestCase):
                     expected = expected.transpose(
                         tuple(order.index(i) for i in range(3))
                     )
-                    np.testing.assert_array_equal(hv.to_numpy(whole), expected)
+                    np.testing.assert_array_equal(hv.decode_to_numpy(whole), expected)
 
     def test_arbitrary_selection_and_invalid_order(self):
         dimensions = (2, 3, 4)
         shape = hv.Shape(dimensions)
         order = hv.Permutation([1, 0, 2])
-        expected = hv.from_numpy(np.zeros(dimensions, dtype=np.float32))
+        expected = hv.copy_from_numpy(
+            np.zeros(dimensions, dtype=np.float32), layout="compact"
+        )
         observed_values = np.zeros(dimensions, dtype=np.float32)
         point = shape.coordinates(13, order)
         observed_values[tuple(point)] = 9
-        observed = hv.from_numpy(observed_values)
+        observed = hv.copy_from_numpy(observed_values, layout="compact")
         options = hv.ComparisonOptions()
         report = hv.compare(observed, expected, options, {13}, order)
         self.assertFalse(report.passed)
@@ -487,9 +489,9 @@ class PermutationGenerationTests(unittest.TestCase):
         ).with_index_order(order)
         source = hv.generate_tensor(hv.ScalarType.Float32, layout, recipe)
         expected = np.arange(24, dtype=np.float32).reshape(3, 2, 4).transpose(1, 0, 2)
-        np.testing.assert_array_equal(hv.to_numpy(source), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(source), expected)
         converted = source.to(hv.ScalarType.Float64, CAST)
-        np.testing.assert_array_equal(hv.to_numpy(converted), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(converted), expected)
         for selection in (
             hv.IndexRange.all(24),
             hv.IndexRange(2, 24, 3),

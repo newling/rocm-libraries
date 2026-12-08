@@ -24,10 +24,10 @@ class GemmFinalizationOracleTests(unittest.TestCase):
 
         def run(selection):
             return hv.reference_epilogue(
-                hv.from_numpy(inputs),
+                hv.copy_from_numpy(inputs, layout="compact"),
                 hv.ScalarType.Int8,
                 hv.ScalarType.Float32,
-                bias=hv.from_numpy(bias),
+                bias=hv.copy_from_numpy(bias, layout="compact"),
                 activation=hv.Activation.LeakyRelu,
                 activation_parameter0=0.25,
                 output_scale=2.0,
@@ -45,11 +45,11 @@ class GemmFinalizationOracleTests(unittest.TestCase):
         partial = run(set(selected))
 
         self.assertIsNotNone(full.raw_output)
-        np.testing.assert_array_equal(hv.to_numpy(full.raw_output), expected_raw)
-        np.testing.assert_array_equal(hv.to_numpy(full.output), expected_output)
+        np.testing.assert_array_equal(hv.decode_to_numpy(full.raw_output), expected_raw)
+        np.testing.assert_array_equal(hv.decode_to_numpy(full.output), expected_output)
         np.testing.assert_array_equal(
-            hv.to_numpy(partial.output),
-            selected_values(hv.to_numpy(full.output), selected),
+            hv.decode_to_numpy(partial.output),
+            selected_values(hv.decode_to_numpy(full.output), selected),
         )
 
     def test_int32_wrapping_precedes_saturating_conversion(self):
@@ -81,9 +81,9 @@ class GemmFinalizationOracleTests(unittest.TestCase):
         wrapped = exact_int32_gemm(left, right, initial, alpha, 1, output_scale)
         np.testing.assert_array_equal(wrapped, targets)
         observed = reference_gemm(
-            hv.from_numpy(left),
-            hv.from_numpy(right),
-            hv.from_numpy(initial),
+            hv.copy_from_numpy(left, layout="compact"),
+            hv.copy_from_numpy(right, layout="compact"),
+            hv.copy_from_numpy(initial, layout="compact"),
             hv.ScalarType.Int8,
             hv.ScalarType.Int32,
             alpha=alpha,
@@ -101,7 +101,9 @@ class GemmFinalizationOracleTests(unittest.TestCase):
             conjugate_b=False,
             output_layout=None,
         )
-        np.testing.assert_array_equal(hv.to_numpy(observed), saturating_int8(targets))
+        np.testing.assert_array_equal(
+            hv.decode_to_numpy(observed), saturating_int8(targets)
+        )
 
     def test_selected_float_results_match_full_result_and_numpy(self):
         rows = 35
@@ -122,13 +124,16 @@ class GemmFinalizationOracleTests(unittest.TestCase):
         ]
         unselected = np.ones(rows * columns, dtype=bool)
         unselected[selected] = False
-        tensors = tuple(hv.from_numpy(values) for values in (left, right, initial))
+        tensors = tuple(
+            hv.copy_from_numpy(values, layout="compact")
+            for values in (left, right, initial)
+        )
         expected = float(alpha) * (
             left.astype(np.float64) @ right.astype(np.float64)
         ) + float(beta) * initial.astype(np.float64)
         relative_tolerance = 1.0e-4
         absolute_tolerance = 1.0e-5
-        full = hv.to_numpy(
+        full = hv.decode_to_numpy(
             reference_gemm(
                 *tensors,
                 hv.ScalarType.Float32,
@@ -148,7 +153,7 @@ class GemmFinalizationOracleTests(unittest.TestCase):
                 output_layout=None,
             ),
         )
-        partial = hv.to_numpy(
+        partial = hv.decode_to_numpy(
             reference_gemm(
                 *tensors,
                 hv.ScalarType.Float32,

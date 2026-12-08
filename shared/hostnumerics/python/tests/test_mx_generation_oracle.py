@@ -38,7 +38,7 @@ class MxGenerationOracleTests(unittest.TestCase):
         decoded = observed.dequantize()
         self.assertEqual(decoded.strides, [1, rows])
         self.assert_float_values_equal(
-            hv.to_numpy_as(decoded, np.float32),
+            hv.decode_to_numpy(decoded, np.float32),
             expected.reference,
         )
         return observed, expected

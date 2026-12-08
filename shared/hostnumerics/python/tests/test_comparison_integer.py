@@ -18,8 +18,8 @@ class ComparisonIntegerTests(unittest.TestCase):  # noqa: F405
             dtype=np.uint64,
         )
         unsigned_report = hv.compare(
-            hv.from_numpy(observed_unsigned),
-            hv.from_numpy(expected_unsigned),
+            hv.copy_from_numpy(observed_unsigned, layout="compact"),
+            hv.copy_from_numpy(expected_unsigned, layout="compact"),
             options=hv.ComparisonOptions(),
         )
         self.assertEqual(
@@ -37,8 +37,8 @@ class ComparisonIntegerTests(unittest.TestCase):  # noqa: F405
             dtype=np.int64,
         )
         signed_report = hv.compare(
-            hv.from_numpy(observed_signed),
-            hv.from_numpy(expected_signed),
+            hv.copy_from_numpy(observed_signed, layout="compact"),
+            hv.copy_from_numpy(expected_signed, layout="compact"),
             options=hv.ComparisonOptions(),
         )
         self.assertEqual(
@@ -60,8 +60,12 @@ class ComparisonIntegerTests(unittest.TestCase):  # noqa: F405
         for integer, floating, dtype in cases:
             real_difference = abs(Fraction(integer) - Fraction(floating.real))
             difference = math.hypot(float(real_difference), floating.imag)
-            integer_tensor = hv.from_numpy(np.asarray([integer], dtype=dtype))
-            floating_tensor = hv.from_numpy(np.asarray([floating]))
+            integer_tensor = hv.copy_from_numpy(
+                np.asarray([integer], dtype=dtype), layout="compact"
+            )
+            floating_tensor = hv.copy_from_numpy(
+                np.asarray([floating]), layout="compact"
+            )
             for observed, expected in (
                 (integer_tensor, floating_tensor),
                 (floating_tensor, integer_tensor),
@@ -90,9 +94,13 @@ class ComparisonIntegerTests(unittest.TestCase):  # noqa: F405
             options.compute_ulp = True
             options.ulp_type = target
             options.ulp_mode = hv.UlpComparisonMode.EncodedDistance
-            above = hv.from_numpy(np.array([midpoint + 1], dtype=np.uint64))
+            above = hv.copy_from_numpy(
+                np.array([midpoint + 1], dtype=np.uint64), layout="compact"
+            )
             for dtype in (np.float64, np.uint64):
-                tie = hv.from_numpy(np.array([midpoint], dtype=dtype))
+                tie = hv.copy_from_numpy(
+                    np.array([midpoint], dtype=dtype), layout="compact"
+                )
                 with self.subTest(target=target, dtype=dtype, exponent=exponent):
                     self.assertEqual(hv.compare(above, tie, options).maximum_ulp, 1.0)
                     self.assertEqual(hv.compare(tie, above, options).maximum_ulp, 1.0)
@@ -100,8 +108,8 @@ class ComparisonIntegerTests(unittest.TestCase):  # noqa: F405
     def test_tolerated_adjacent_integers_still_report_their_difference(self):
         options = hv.allclose_comparison_options(1.0, 0.0, False)
         options.compute_frobenius = False
-        a = hv.from_numpy(np.array([2**53], dtype=np.uint64))
-        b = hv.from_numpy(np.array([2**53 + 1], dtype=np.uint64))
+        a = hv.copy_from_numpy(np.array([2**53], dtype=np.uint64), layout="compact")
+        b = hv.copy_from_numpy(np.array([2**53 + 1], dtype=np.uint64), layout="compact")
         report = hv.compare(a, b, options)
         self.assertTrue(report.passed)
         self.assertEqual(report.max_absolute_difference, 1.0)

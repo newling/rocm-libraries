@@ -61,7 +61,7 @@ class StructuredSparsityTests(unittest.TestCase):  # noqa: F405
                     index_order=hv.Permutation([0, 1]),
                 )
                 result = hv.apply_structured_sparsity(
-                    hv.from_numpy(values), pattern, True
+                    hv.copy_from_numpy(values, layout="compact"), pattern, True
                 )
 
                 expected_pruned = np.zeros_like(values)
@@ -80,18 +80,18 @@ class StructuredSparsityTests(unittest.TestCase):  # noqa: F405
                             expected_indices[row, group * 2 + retained_index] = position
 
                 np.testing.assert_array_equal(
-                    hv.to_numpy(result.pruned), expected_pruned
+                    hv.decode_to_numpy(result.pruned), expected_pruned
                 )
                 np.testing.assert_array_equal(
-                    hv.to_numpy(result.compressed), expected_compressed
+                    hv.decode_to_numpy(result.compressed), expected_compressed
                 )
                 np.testing.assert_array_equal(
-                    hv.to_numpy(result.retained_indices), expected_indices
+                    hv.decode_to_numpy(result.retained_indices), expected_indices
                 )
                 metadata = hv.encode_two_of_four_metadata(result.retained_indices, 1)
                 nibble = retained_positions[0] | (retained_positions[1] << 2)
                 np.testing.assert_array_equal(
-                    hv.to_numpy(metadata),
+                    hv.decode_to_numpy(metadata),
                     np.full(
                         (2, 1),
                         nibble | (nibble << 4),
@@ -99,8 +99,8 @@ class StructuredSparsityTests(unittest.TestCase):  # noqa: F405
                     ),
                 )
                 np.testing.assert_array_equal(
-                    hv.to_numpy(result.two_of_four_metadata),
-                    hv.to_numpy(metadata),
+                    hv.decode_to_numpy(result.two_of_four_metadata),
+                    hv.decode_to_numpy(metadata),
                 )
 
     def test_structured_sparsity_random_is_deterministic_and_self_consistent(self):
@@ -113,25 +113,29 @@ class StructuredSparsityTests(unittest.TestCase):  # noqa: F405
             index_order=hv.Permutation([0, 1]),
         )
 
-        first = hv.apply_structured_sparsity(hv.from_numpy(values), pattern, True)
-        second = hv.apply_structured_sparsity(hv.from_numpy(values), pattern, True)
-        np.testing.assert_array_equal(
-            hv.to_numpy(first.pruned),
-            hv.to_numpy(second.pruned),
+        first = hv.apply_structured_sparsity(
+            hv.copy_from_numpy(values, layout="compact"), pattern, True
+        )
+        second = hv.apply_structured_sparsity(
+            hv.copy_from_numpy(values, layout="compact"), pattern, True
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(first.compressed),
-            hv.to_numpy(second.compressed),
+            hv.decode_to_numpy(first.pruned),
+            hv.decode_to_numpy(second.pruned),
         )
         np.testing.assert_array_equal(
-            hv.to_numpy(first.retained_indices),
-            hv.to_numpy(second.retained_indices),
+            hv.decode_to_numpy(first.compressed),
+            hv.decode_to_numpy(second.compressed),
+        )
+        np.testing.assert_array_equal(
+            hv.decode_to_numpy(first.retained_indices),
+            hv.decode_to_numpy(second.retained_indices),
         )
 
-        pruned = hv.to_numpy(first.pruned)
-        compressed = hv.to_numpy(first.compressed)
-        retained_indices = hv.to_numpy(first.retained_indices)
-        metadata = hv.to_numpy(first.two_of_four_metadata)
+        pruned = hv.decode_to_numpy(first.pruned)
+        compressed = hv.decode_to_numpy(first.compressed)
+        retained_indices = hv.decode_to_numpy(first.retained_indices)
+        metadata = hv.decode_to_numpy(first.two_of_four_metadata)
         observed_position_sets = set()
         for row in range(values.shape[0]):
             for group in range(values.shape[1] // 4):
@@ -180,7 +184,7 @@ class StructuredSparsityTests(unittest.TestCase):  # noqa: F405
         expected = np.zeros_like(logical)
         expected[:, 1::4] = logical[:, 1::4]
         expected[:, 3::4] = logical[:, 3::4]
-        np.testing.assert_array_equal(hv.to_numpy(observed.pruned), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(observed.pruned), expected)
         self.assertEqual(observed.pruned.strides, [8, 1])
         self.assertEqual(observed.compressed.strides, [4, 1])
         self.assertEqual(observed.retained_indices.strides, [4, 1])
@@ -190,11 +194,11 @@ class StructuredSparsityTests(unittest.TestCase):  # noqa: F405
             dtype=np.float32,
         )
         fp4 = hv.apply_structured_sparsity(
-            hv.from_numpy_converted(fp4_values, hv.ScalarType.Float4E2M1, CAST),
+            hv.copy_from_numpy_converted(fp4_values, hv.ScalarType.Float4E2M1, CAST),
             pattern,
             emit_two_of_four_metadata=False,
         )
         expected_fp4 = np.zeros_like(fp4_values)
         expected_fp4[:, 1::4] = fp4_values[:, 1::4]
         expected_fp4[:, 3::4] = fp4_values[:, 3::4]
-        np.testing.assert_array_equal(hv.to_numpy(fp4.pruned), expected_fp4)
+        np.testing.assert_array_equal(hv.decode_to_numpy(fp4.pruned), expected_fp4)

@@ -8,11 +8,11 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
     def test_matmul_matches_numpy_and_supports_empty_reduction(self):
         a_values = np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
         b_values = np.asarray([[7.0, 8.0], [9.0, 10.0], [11.0, 12.0]], dtype=np.float32)
-        a = hv.from_numpy(a_values)
-        b = hv.from_numpy(b_values)
+        a = hv.copy_from_numpy(a_values, layout="compact")
+        b = hv.copy_from_numpy(b_values, layout="compact")
 
         np.testing.assert_array_equal(
-            hv.to_numpy(
+            hv.decode_to_numpy(
                 hv.matmul(
                     a,
                     b,
@@ -31,7 +31,9 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
             a_values @ b_values,
         )
 
-        output = hv.from_numpy(np.full((2, 2), -99.0, dtype=np.float32))
+        output = hv.copy_from_numpy(
+            np.full((2, 2), -99.0, dtype=np.float32), layout="compact"
+        )
         self.assertIsNone(
             hv.matmul_into(
                 a,
@@ -49,10 +51,14 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
                 backend=hv.GemmBackend.Automatic,
             )
         )
-        np.testing.assert_array_equal(hv.to_numpy(output), a_values @ b_values)
+        np.testing.assert_array_equal(hv.decode_to_numpy(output), a_values @ b_values)
 
-        empty_a = hv.from_numpy(np.empty((2, 0), dtype=np.float32))
-        empty_b = hv.from_numpy(np.empty((0, 3), dtype=np.float32))
+        empty_a = hv.copy_from_numpy(
+            np.empty((2, 0), dtype=np.float32), layout="compact"
+        )
+        empty_b = hv.copy_from_numpy(
+            np.empty((0, 3), dtype=np.float32), layout="compact"
+        )
         empty_product = hv.matmul(
             empty_a,
             empty_b,
@@ -69,7 +75,7 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
         )
         self.assertEqual(empty_product.shape, [2, 3])
         np.testing.assert_array_equal(
-            hv.to_numpy(empty_product), np.zeros((2, 3), dtype=np.float32)
+            hv.decode_to_numpy(empty_product), np.zeros((2, 3), dtype=np.float32)
         )
 
     def test_float32_gemm_matches_numpy(self):
@@ -77,9 +83,9 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
         b = np.arange(20, dtype=np.float32).reshape(5, 4) - 7
         c = np.arange(12, dtype=np.float32).reshape(3, 4)
         observed = reference_gemm(
-            hv.from_numpy(a),
-            hv.from_numpy(b),
-            hv.from_numpy(c),
+            hv.copy_from_numpy(a, layout="compact"),
+            hv.copy_from_numpy(b, layout="compact"),
+            hv.copy_from_numpy(c, layout="compact"),
             hv.ScalarType.Float32,
             hv.ScalarType.Float32,
             alpha=2.0,
@@ -97,11 +103,11 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
             output_layout=None,
         )
         expected = 2.0 * (a @ b) - c
-        np.testing.assert_array_equal(hv.to_numpy(observed), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(observed), expected)
         blocked = reference_gemm(
-            hv.from_numpy(a),
-            hv.from_numpy(b),
-            hv.from_numpy(c),
+            hv.copy_from_numpy(a, layout="compact"),
+            hv.copy_from_numpy(b, layout="compact"),
+            hv.copy_from_numpy(c, layout="compact"),
             hv.ScalarType.Float32,
             hv.ScalarType.Float32,
             alpha=2.0,
@@ -118,16 +124,20 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
             conjugate_b=False,
             output_layout=None,
         )
-        np.testing.assert_array_equal(hv.to_numpy(blocked), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(blocked), expected)
 
     def test_zero_gemm_scalars_suppress_non_finite_operands(self):
         finite_c = np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
         finite_a = np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
         finite_b = np.asarray([[5.0, 6.0], [7.0, 8.0]], dtype=np.float32)
         alpha_zero = reference_gemm(
-            hv.from_numpy(np.full((2, 2), np.nan, dtype=np.float32)),
-            hv.from_numpy(np.full((2, 2), np.inf, dtype=np.float32)),
-            hv.from_numpy(finite_c),
+            hv.copy_from_numpy(
+                np.full((2, 2), np.nan, dtype=np.float32), layout="compact"
+            ),
+            hv.copy_from_numpy(
+                np.full((2, 2), np.inf, dtype=np.float32), layout="compact"
+            ),
+            hv.copy_from_numpy(finite_c, layout="compact"),
             hv.ScalarType.Float32,
             hv.ScalarType.Float32,
             alpha=0.0,
@@ -144,12 +154,14 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
             conjugate_b=False,
             output_layout=None,
         )
-        np.testing.assert_array_equal(hv.to_numpy(alpha_zero), 2.0 * finite_c)
+        np.testing.assert_array_equal(hv.decode_to_numpy(alpha_zero), 2.0 * finite_c)
 
         beta_zero = reference_gemm(
-            hv.from_numpy(finite_a),
-            hv.from_numpy(finite_b),
-            hv.from_numpy(np.full((2, 2), np.inf, dtype=np.float32)),
+            hv.copy_from_numpy(finite_a, layout="compact"),
+            hv.copy_from_numpy(finite_b, layout="compact"),
+            hv.copy_from_numpy(
+                np.full((2, 2), np.inf, dtype=np.float32), layout="compact"
+            ),
             hv.ScalarType.Float32,
             hv.ScalarType.Float32,
             alpha=1.0,
@@ -166,7 +178,9 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
             conjugate_b=False,
             output_layout=None,
         )
-        np.testing.assert_array_equal(hv.to_numpy(beta_zero), finite_a @ finite_b)
+        np.testing.assert_array_equal(
+            hv.decode_to_numpy(beta_zero), finite_a @ finite_b
+        )
 
     def test_gemm_finalization_matches_numpy(self):
         a = np.asarray([[1.0, -2.0], [3.0, 4.0]], dtype=np.float32)
@@ -184,8 +198,8 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
         expected = np.float32(np.maximum(combined, np.float32(0.0)) * output_scale)
 
         product = hv.matmul(
-            hv.from_numpy(a),
-            hv.from_numpy(b),
+            hv.copy_from_numpy(a, layout="compact"),
+            hv.copy_from_numpy(b, layout="compact"),
             hv.ScalarType.Float32,
             accumulator_type=hv.ScalarType.Float32,
             compute_type_a=None,
@@ -200,7 +214,7 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
         combined_tensor = hv.add(
             hv.multiply(product, float(alpha), output_type=None, compute_type=None),
             hv.multiply(
-                hv.from_numpy(c),
+                hv.copy_from_numpy(c, layout="compact"),
                 float(beta * scale_c),
                 output_type=None,
                 compute_type=None,
@@ -224,16 +238,16 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
             indices=hv.IndexRange.all(c.size),
             index_order=hv.LastDimensionFastest(),
         ).output
-        np.testing.assert_array_equal(hv.to_numpy(observed), expected)
+        np.testing.assert_array_equal(hv.decode_to_numpy(observed), expected)
 
     def test_float64_gemm_matches_numpy(self):
         a = np.asarray([[0.25, -1.5], [2.0, 3.25]], dtype=np.float64)
         b = np.asarray([[4.0, 0.5], [-2.0, 1.25]], dtype=np.float64)
         c = np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=np.float64)
         observed = reference_gemm(
-            hv.from_numpy(a),
-            hv.from_numpy(b),
-            hv.from_numpy(c),
+            hv.copy_from_numpy(a, layout="compact"),
+            hv.copy_from_numpy(b, layout="compact"),
+            hv.copy_from_numpy(c, layout="compact"),
             hv.ScalarType.Float64,
             hv.ScalarType.Float64,
             alpha=1.25,
@@ -252,7 +266,7 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
         )
         expected = 1.25 * (a @ b) + 0.5 * c
         np.testing.assert_allclose(
-            hv.to_numpy(observed), expected, rtol=1e-15, atol=0.0
+            hv.decode_to_numpy(observed), expected, rtol=1e-15, atol=0.0
         )
 
     def test_complex_gemm_matches_numpy(self):
@@ -265,9 +279,9 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
         alpha = 0.5 + 0.25j
         beta = -1.0 + 0.5j
         observed = reference_gemm(
-            hv.from_numpy(a),
-            hv.from_numpy(b),
-            hv.from_numpy(c),
+            hv.copy_from_numpy(a, layout="compact"),
+            hv.copy_from_numpy(b, layout="compact"),
+            hv.copy_from_numpy(c, layout="compact"),
             hv.ScalarType.ComplexFloat32,
             hv.ScalarType.ComplexFloat32,
             alpha=alpha,
@@ -286,5 +300,5 @@ class GemmFloatingTests(unittest.TestCase):  # noqa: F405
         )
         expected = alpha * (a @ b) + beta * c
         np.testing.assert_allclose(
-            hv.to_numpy(observed), expected, rtol=1e-6, atol=1e-6
+            hv.decode_to_numpy(observed), expected, rtol=1e-6, atol=1e-6
         )
