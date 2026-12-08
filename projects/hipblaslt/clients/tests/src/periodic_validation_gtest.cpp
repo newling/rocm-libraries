@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "device_validation.hpp"
+#include "utility.hpp"
 
 #include <gtest/gtest.h>
 #include <hip/hip_runtime.h>
@@ -12,7 +13,6 @@
 #include <chrono>
 #include <cmath>
 #include <iomanip>
-#include <iostream>
 #include <roc/hostnumerics/generation.hpp>
 #include <roc/hostnumerics/periodic_matmul.hpp>
 #include <set>
@@ -150,6 +150,9 @@ namespace
             = large ? std::array<size_t, 2>{67, 71} : std::array<size_t, 2>{11, 13};
         const std::array<size_t, 2> periodsB
             = large ? std::array<size_t, 2>{73, 79} : std::array<size_t, 2>{7, 11};
+        // On gfx11, adding BF16 products of opposite signs can round even small integer sums.
+        const hn::UniformIntegerGenerationParameters exactRange{
+            .lower = !floating && hipblaslt_get_arch_major() == 11 ? 0 : -2, .upper = 2};
         auto begin = Clock::now();
         auto a     = matrix(hn::ScalarType::BFloat16, batches, m, k, ar, ac, hostStrideA);
         auto b     = matrix(hn::ScalarType::BFloat16, batches, k, n, br, bc, hostStrideB);
@@ -164,7 +167,7 @@ namespace
                 auto         recipe = [&](uint64_t seed) {
                     return hn::GenerationRecipe::realOnly(
                         floating ? hn::GenerationRecipe::uniformReal({.lower = -1, .upper = 1})
-                                 : hn::GenerationRecipe::uniformInteger({.lower = -2, .upper = 2}),
+                                 : hn::GenerationRecipe::uniformInteger(exactRange),
                         seed,
                         hn::LastDimensionFastest{});
                 };
@@ -397,6 +400,8 @@ namespace
             ids.insert(hipblaslt_ext::getIndexFromAlgo(solution.algo));
         }
         ASSERT_EQ(ids.size(), 4);
+        const std::vector<size_t> injectedCoordinates{m - 2, n - 3};
+
         const float alpha = 2, beta = -1;
         size_t      launches = 0, expectedFailures = 0, compared = 0, readbackBytes = 0;
         double      gemmSeconds = 0, checkSeconds = 0, readbackSeconds = 0, hostCheckSeconds = 0,
@@ -411,7 +416,8 @@ namespace
                     SCOPED_TRACE(::testing::Message()
                                  << "solution=" << hipblaslt_ext::getIndexFromAlgo(solution.algo)
                                  << " iteration=" << iteration << " inject=" << inject
-                                 << " floating=" << floating);
+                                 << " floating=" << floating << " transA=" << transA
+                                 << " transB=" << transB);
                     requireHip(hipMemset(dd.data, 0xff, size_t(batches) * strideD * sizeof(float)));
                     begin = Clock::now();
                     requireBlas(hipblasLtMatmul(descriptors.handle,
@@ -471,7 +477,8 @@ namespace
                                          sizeof(paddingErrors),
                                          hipMemcpyDeviceToHost));
                     ASSERT_EQ(paddingErrors, 0U);
-                    size_t mismatches = 0;
+                    size_t mismatches = 0, unexpectedReports = 0, denseDisagreements = 0;
+                    std::ostringstream firstWitnesses;
                     for(size_t batch = 0; batch < size_t(batches); ++batch)
                         for(size_t col = 0; col < n; col += 61)
                         {
@@ -536,25 +543,49 @@ namespace
                             maxTolerance = std::max(maxTolerance, report.absoluteTolerance);
                             for(const auto& mismatch : report.comparison.reportedMismatches)
                             {
-                                EXPECT_TRUE(corrupted);
-                                EXPECT_EQ(batch, size_t(batches - 1));
-                                EXPECT_EQ(mismatch.coordinates,
-                                          (std::vector<size_t>{m - 2, n - 3}));
+                                if(corrupted && batch == size_t(batches - 1)
+                                   && mismatch.coordinates == injectedCoordinates)
+                                    continue;
+                                if(unexpectedReports == 0)
+                                    firstWitnesses
+                                        << "Unexpected periodic mismatch in batch " << batch
+                                        << " at " << ::testing::PrintToString(mismatch.coordinates)
+                                        << ": observed " << std::setprecision(17)
+                                        << mismatch.observed << ", expected " << mismatch.expected
+                                        << ". ";
+                                ++unexpectedReports;
                             }
                             if(!large)
                                 for(size_t i = 0; i < m; ++i)
                                     for(size_t j = 0; j < width; ++j)
                                     {
-                                        const bool injectedHere = corrupted
-                                                                  && batch == size_t(batches - 1)
-                                                                  && i == m - 2 && col + j == n - 3;
-                                        const double error = std::abs(
-                                            observed.loadAs<double>({i, j}, truncateAndWrap)
-                                            - dense[(batch * m + i) * n + col + j]);
-                                        EXPECT_EQ(error <= report.absoluteTolerance, !injectedHere);
+                                        const bool expectedToMatch
+                                            = !(corrupted && batch == size_t(batches - 1)
+                                                && i == m - 2 && col + j == n - 3);
+                                        const double actual
+                                            = observed.loadAs<double>({i, j}, truncateAndWrap);
+                                        const double expected
+                                            = dense[(batch * m + i) * n + col + j];
+                                        const bool matches = std::abs(actual - expected)
+                                                             <= report.absoluteTolerance;
+                                        if(matches == expectedToMatch)
+                                            continue;
+                                        if(denseDisagreements == 0)
+                                            firstWitnesses
+                                                << "Dense oracle disagreement in batch " << batch
+                                                << " at (" << i << ", " << col + j << "): observed "
+                                                << std::setprecision(17) << actual << ", expected "
+                                                << expected << ", tolerance "
+                                                << report.absoluteTolerance << ", injected "
+                                                << !expectedToMatch << '.';
+                                        ++denseDisagreements;
                                     }
                             hostCheckSeconds += seconds(hostBegin);
                         }
+                    EXPECT_EQ(unexpectedReports + denseDisagreements, 0U)
+                        << unexpectedReports << " unexpected periodic reports, "
+                        << denseDisagreements << " dense oracle disagreements. "
+                        << firstWitnesses.str();
                     EXPECT_EQ(mismatches, corrupted ? 1U : 0U);
                     expectedFailures += mismatches != 0;
                     checkSeconds += seconds(begin);
@@ -590,7 +621,7 @@ namespace
                  << " verification_device_bytes=" << verificationDeviceBytes << " solutions=";
         for(int id : ids)
             evidence << id << ',';
-        std::cout << evidence.str() << '\n';
+        hipblaslt_cout << evidence.str() << std::endl;
     }
 
     TEST(HostNumericsPeriodicGemm_pre_checkin, ExactSmall)
