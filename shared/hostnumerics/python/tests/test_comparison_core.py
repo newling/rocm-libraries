@@ -6,6 +6,60 @@ from _hostnumerics_test_support import *  # noqa: F403
 
 
 class ComparisonCoreTests(unittest.TestCase):  # noqa: F405
+    def test_comparison_of_gapped_numpy_tensor(self):
+        storage = np.asarray(
+            [
+                1.0,
+                np.inf,
+                2.0,
+                np.inf,
+                3.0,
+                4.0,
+                np.inf,
+                5.0,
+                np.inf,
+                6.0,
+            ],
+            dtype=np.float32,
+        )
+        values = storage.reshape(2, 5)[:, ::2]
+        view = hv.Tensor.from_numpy(values)
+        expected = hv.from_numpy(
+            np.asarray([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
+        )
+
+        self.assertTrue(
+            hv.compare(view, expected, options=hv.ComparisonOptions()).passed
+        )
+
+        tolerance = hv.find_allclose_tolerance(
+            view,
+            expected,
+            [0.0],
+            [0.0],
+            options=hv.allclose_comparison_options(1e-8, 1e-5, False),
+        )
+        self.assertIsNotNone(tolerance)
+        self.assertEqual(tolerance.absolute, 0.0)
+        self.assertTrue(
+            hv.check_unused_tensor_storage(
+                view,
+                allocated_elements=storage.size,
+                region=hv.SentinelRegion.Inside,
+                max_reported_mismatches=10,
+            ).passed
+        )
+
+    def test_comparison_of_reversed_numpy_tensor(self):
+        values = np.arange(24, dtype=np.float32).reshape(4, 6)[::-1, ::-2]
+        view = hv.Tensor.from_numpy(values)
+
+        self.assertTrue(
+            hv.compare(
+                view, hv.from_numpy(values), options=hv.ComparisonOptions()
+            ).passed
+        )
+
     def test_tutorial_check_the_written_guard_bytes(self):
         """Detect an overwritten E4M3 NaN guard in the gap between two tensor elements."""
         region = hv.SentinelRegion.Inside

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <roc/hostnumerics/storage_size.hpp>
 #include <roc/hostnumerics/tensor.hpp>
 #include <span>
 #include <string>
@@ -26,6 +27,9 @@ using namespace nb::literals;
 using namespace roc::hostnumerics;
 
 namespace {
+constexpr ScalarConversionOptions decodeOptions{IntegerRounding::TowardZero,
+                                                IntegerOverflow::ModuloWrap};
+
 std::vector<size_t> dimensions(const Shape& shape) {
     return {shape.dimensions().begin(), shape.dimensions().end()};
 }
@@ -37,7 +41,7 @@ std::vector<ptrdiff_t> strides(const Layout& layout) {
 template <typename Value, typename Tag>
 Value loadTensorValue(std::span<const std::byte> storage, ptrdiff_t logicalOffset) {
     return decodeScalar<Value>(Tag::type, storage, static_cast<size_t>(logicalOffset),
-                               detail::operationLoadOptions());
+                               decodeOptions);
 }
 
 template <typename Value>
@@ -84,15 +88,15 @@ nb::list tensorValues(Tensor tensor) {
 nb::object tensorItem(const Tensor& tensor) {
     switch (scalarTypeInfo(tensor.type()).category) {
         case ScalarCategory::Boolean:
-            return nb::cast(tensor.item<bool>(detail::operationLoadOptions()));
+            return nb::cast(tensor.item<bool>(decodeOptions));
         case ScalarCategory::SignedInteger:
-            return nb::cast(tensor.item<int64_t>(detail::operationLoadOptions()));
+            return nb::cast(tensor.item<int64_t>(decodeOptions));
         case ScalarCategory::UnsignedInteger:
-            return nb::cast(tensor.item<uint64_t>(detail::operationLoadOptions()));
+            return nb::cast(tensor.item<uint64_t>(decodeOptions));
         case ScalarCategory::Complex:
-            return nb::cast(tensor.item<std::complex<double>>(detail::operationLoadOptions()));
+            return nb::cast(tensor.item<std::complex<double>>(decodeOptions));
         case ScalarCategory::FloatingPoint:
-            return nb::cast(tensor.item<double>(detail::operationLoadOptions()));
+            return nb::cast(tensor.item<double>(decodeOptions));
         case ScalarCategory::Count:
             break;
     }
@@ -176,6 +180,13 @@ std::optional<ptrdiff_t> elementProduct(ptrdiff_t left, ptrdiff_t right) {
     return left * right;
 }
 
+bool isNumpyArrayOrBoolean(nb::handle value) {
+    // A NumPy index object can only exist once NumPy has been imported.
+    const nb::handle numpy(PyDict_GetItemString(PyImport_GetModuleDict(), "numpy"));
+    return numpy.is_valid() && (nb::isinstance(value, numpy.attr("bool_")) ||
+                                nb::isinstance(value, numpy.attr("ndarray")));
+}
+
 Tensor tensorGetItem(const Tensor& tensor, nb::handle key) {
     const nb::tuple keys =
         nb::isinstance<nb::tuple>(key) ? nb::borrow<nb::tuple>(key) : nb::make_tuple(key);
@@ -236,10 +247,8 @@ Tensor tensorGetItem(const Tensor& tensor, nb::handle key) {
             viewStrides.push_back(product.value_or(stride));
             empty = empty || length == 0;
         } else {
-            const nb::module_ numpy = nb::module_::import_("numpy");
             if (!PyIndex_Check(selection.ptr()) || PyBool_Check(selection.ptr()) ||
-                nb::isinstance(selection, numpy.attr("bool_")) ||
-                nb::isinstance(selection, numpy.attr("ndarray")))
+                (!PyLong_Check(selection.ptr()) && isNumpyArrayOrBoolean(selection)))
                 throw std::runtime_error(
                     "Tensor indexing accepts integer positions and slices, None, and ellipsis.");
             const nb::object integer = nb::steal<nb::object>(PyNumber_Index(selection.ptr()));
@@ -338,19 +347,15 @@ Tensor tensorFromNumpy(nb::object array) {
     // Offsets relative to the buffer pointer; lowest <= 0 <= highest for a nonempty buffer.
     const auto bounds = bufferLayout.getElementBounds();
     if (!bounds) throw std::runtime_error(bounds.error().message());
-    const auto [lowerOffset, upperOffset] = **bounds;
+    const auto lowerOffset = (**bounds).lowest;
     if (lowerOffset == std::numeric_limits<ptrdiff_t>::min())
         throw std::runtime_error("NumPy Tensor base offset overflow.");
     const ptrdiff_t normalizedOffset = -lowerOffset;
-    const auto normalizedUpper = detail::LayoutOffset::getOffsetAdd(upperOffset, normalizedOffset);
-    if (!normalizedUpper) throw std::runtime_error("NumPy Tensor addressed range overflow.");
+    const Layout normalizedLayout(bufferLayout.shape(), bufferLayout.strides(), normalizedOffset);
 
     const size_t prefixBytes =
         checkedStorageBytes(static_cast<size_t>(normalizedOffset), storageType.itemSize);
-    const size_t normalizedUpperSize = static_cast<size_t>(*normalizedUpper);
-    if (normalizedUpperSize == std::numeric_limits<size_t>::max())
-        throw std::runtime_error("NumPy Tensor addressed range overflow.");
-    const size_t storageBytes = checkedStorageBytes(normalizedUpperSize + 1, storageType.itemSize);
+    const size_t storageBytes = storageBytesForLayout(type, normalizedLayout);
 
     const uintptr_t logicalAddress = reinterpret_cast<uintptr_t>(view.buf);
     if (prefixBytes > logicalAddress)
@@ -360,7 +365,7 @@ Tensor tensorFromNumpy(nb::object array) {
         throw std::runtime_error("NumPy Tensor storage address overflow.");
 
     return Tensor::copyEncodedBackingStorage(
-        type, Layout(bufferLayout.shape(), bufferLayout.strides(), normalizedOffset),
+        type, normalizedLayout,
         std::span<const std::byte>(reinterpret_cast<const std::byte*>(storageAddress),
                                    storageBytes));
 }
@@ -369,7 +374,8 @@ nb::class_<Tensor> registerTensorBindings(nb::module_& module) {
     nb::class_<Tensor> tensorClass(module, "Tensor");
     tensorClass.def(nb::init<ScalarType, Shape>())
         .def(nb::init<ScalarType, Layout>())
-        .def_static("from_numpy", &tensorFromNumpy, "array"_a)
+        .def_static("from_numpy", &tensorFromNumpy, "array"_a,
+                    "Copy a NumPy array's backing span, preserving signed strides and gaps.")
         .def_static(
             "from_values",
             [](ScalarType type, std::vector<size_t> shape, const std::vector<double>& values,

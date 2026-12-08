@@ -3,64 +3,65 @@
 
 from __future__ import annotations
 
-import numpy as np
+from typing import TYPE_CHECKING as _TYPE_CHECKING
 
 from . import _hostnumerics as _native
 from ._hostnumerics import *  # noqa: F403
+from ._hostnumerics import ScalarType, Tensor
 from ._hostnumerics import __version__ as __version__
+
+if _TYPE_CHECKING:
+    import numpy as np
 
 
 # Default NumPy containers for decoded numerical values. These are not storage
 # dtypes: packed and custom encodings remain in tensor.storage and decode into
 # the wider type listed here.
 _DEFAULT_DECODED_DTYPES = {
-    ScalarType.Boolean: np.bool_,  # noqa: F405
-    ScalarType.UInt8: np.uint8,  # noqa: F405
-    ScalarType.Int8: np.int8,  # noqa: F405
-    ScalarType.UInt16: np.uint16,  # noqa: F405
-    ScalarType.Int16: np.int16,  # noqa: F405
-    ScalarType.UInt32: np.uint32,  # noqa: F405
-    ScalarType.Int32: np.int32,  # noqa: F405
-    ScalarType.UInt64: np.uint64,  # noqa: F405
-    ScalarType.Int64: np.int64,  # noqa: F405
-    ScalarType.Float16: np.float16,  # noqa: F405
-    ScalarType.BFloat16: np.float32,  # noqa: F405
-    ScalarType.Float32: np.float32,  # noqa: F405
-    ScalarType.Float64: np.float64,  # noqa: F405
-    ScalarType.ComplexFloat32: np.complex64,  # noqa: F405
-    ScalarType.ComplexFloat64: np.complex128,  # noqa: F405
-    ScalarType.Float8E4M3: np.float32,  # noqa: F405
-    ScalarType.Float8E5M2: np.float32,  # noqa: F405
-    ScalarType.Float8E4M3Fnuz: np.float32,  # noqa: F405
-    ScalarType.Float8E5M2Fnuz: np.float32,  # noqa: F405
-    ScalarType.Float6E2M3: np.float32,  # noqa: F405
-    ScalarType.Float6E3M2: np.float32,  # noqa: F405
-    ScalarType.Float4E2M1: np.float32,  # noqa: F405
-    ScalarType.Int4: np.int8,  # noqa: F405
-    ScalarType.E8M0: np.float32,  # noqa: F405
-    ScalarType.E8M0Zero: np.float32,  # noqa: F405
-    ScalarType.E5M3: np.float32,  # noqa: F405
-    ScalarType.E4M3: np.float32,  # noqa: F405
+    ScalarType.Boolean: "bool",
+    ScalarType.UInt8: "uint8",
+    ScalarType.Int8: "int8",
+    ScalarType.UInt16: "uint16",
+    ScalarType.Int16: "int16",
+    ScalarType.UInt32: "uint32",
+    ScalarType.Int32: "int32",
+    ScalarType.UInt64: "uint64",
+    ScalarType.Int64: "int64",
+    ScalarType.Float16: "float16",
+    ScalarType.BFloat16: "float32",
+    ScalarType.Float32: "float32",
+    ScalarType.Float64: "float64",
+    ScalarType.ComplexFloat32: "complex64",
+    ScalarType.ComplexFloat64: "complex128",
+    ScalarType.Float8E4M3: "float32",
+    ScalarType.Float8E5M2: "float32",
+    ScalarType.Float8E4M3Fnuz: "float32",
+    ScalarType.Float8E5M2Fnuz: "float32",
+    ScalarType.Float6E2M3: "float32",
+    ScalarType.Float6E3M2: "float32",
+    ScalarType.Float4E2M1: "float32",
+    ScalarType.Int4: "int8",
+    ScalarType.E8M0: "float32",
+    ScalarType.E8M0Zero: "float32",
+    ScalarType.E5M3: "float32",
+    ScalarType.E4M3: "float32",
 }
 
 _NATIVE_NUMPY_DTYPES = {
-    np.dtype(dtype)
-    for dtype in (
-        np.bool_,
-        np.uint8,
-        np.int8,
-        np.uint16,
-        np.int16,
-        np.uint32,
-        np.int32,
-        np.uint64,
-        np.int64,
-        np.float16,
-        np.float32,
-        np.float64,
-        np.complex64,
-        np.complex128,
-    )
+    "bool",
+    "uint8",
+    "int8",
+    "uint16",
+    "int16",
+    "uint32",
+    "int32",
+    "uint64",
+    "int64",
+    "float16",
+    "float32",
+    "float64",
+    "complex64",
+    "complex128",
 }
 
 
@@ -70,6 +71,8 @@ def default_decoded_dtype(scalar_type) -> np.dtype:
     This describes the owning array returned by to_numpy, not tensor.storage's
     encoded or packed representation.
     """
+
+    import numpy as np
 
     try:
         return np.dtype(_DEFAULT_DECODED_DTYPES[scalar_type])
@@ -85,33 +88,37 @@ def from_numpy(array: np.ndarray):
     Use from_numpy_converted to store the values in a different ScalarType.
     """
 
+    import numpy as np
+
     values = np.asarray(array)
-    if values.dtype not in _NATIVE_NUMPY_DTYPES:
+    if not values.dtype.isnative or values.dtype.name not in _NATIVE_NUMPY_DTYPES:
         raise RuntimeError(
             f"NumPy dtype {values.dtype} has no exact ScalarType; use from_numpy_converted"
         )
-    return Tensor.from_numpy(np.asarray(values, order="C"))  # noqa: F405
+    return Tensor.from_numpy(np.asarray(values, order="C"))
 
 
 def from_numpy_converted(array: np.ndarray, scalar_type, options):
     """Create an owning tensor of scalar_type by converting NumPy values with options."""
 
+    import numpy as np
+
     values = np.asarray(array)
     flat = values.reshape(-1)
     shape = list(values.shape)
     if np.issubdtype(values.dtype, np.complexfloating):
-        return Tensor.from_complex_values(  # noqa: F405
+        return Tensor.from_complex_values(
             scalar_type, shape, [complex(value) for value in flat], options
         )
     if np.issubdtype(values.dtype, np.signedinteger):
-        return Tensor.from_signed_values(  # noqa: F405
+        return Tensor.from_signed_values(
             scalar_type, shape, [int(value) for value in flat], options
         )
     if np.issubdtype(values.dtype, np.unsignedinteger) or values.dtype == np.bool_:
-        return Tensor.from_unsigned_values(  # noqa: F405
+        return Tensor.from_unsigned_values(
             scalar_type, shape, [int(value) for value in flat], options
         )
-    return Tensor.from_values(  # noqa: F405
+    return Tensor.from_values(
         scalar_type, shape, [float(value) for value in flat], options
     )
 
@@ -128,6 +135,8 @@ def to_numpy_as(tensor, dtype) -> np.ndarray:
     dtype selects the decoded output container. It does not reinterpret the
     encoded bytes exposed by tensor.storage.
     """
+
+    import numpy as np
 
     return np.asarray(tensor.values, dtype=dtype).reshape(tensor.shape)
 

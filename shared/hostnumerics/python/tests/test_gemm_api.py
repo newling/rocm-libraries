@@ -5,6 +5,13 @@ from _hostnumerics_test_support import *  # noqa: F403
 
 
 class GemmApiTests(unittest.TestCase):  # noqa: F405
+    def test_public_api_uses_matmul_instead_of_fused_gemm(self):
+        self.assertFalse(hasattr(hv, "reference_gemm"))
+        self.assertFalse(hasattr(hv, "reference_gemm_into"))
+        self.assertFalse(hasattr(native, "_GemmOptions"))
+        self.assertFalse(hasattr(native, "_reference_gemm"))
+        self.assertFalse(hasattr(native, "_reference_gemm_into"))
+
     def test_matmul_requires_numerical_and_execution_policy(self):
         operand = hv.from_numpy(np.ones((2, 2), dtype=np.float64))
         with self.assertRaises(TypeError):

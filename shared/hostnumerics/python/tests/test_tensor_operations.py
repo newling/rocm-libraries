@@ -5,6 +5,106 @@ from _hostnumerics_test_support import *  # noqa: F403
 
 
 class TensorOperationsTests(unittest.TestCase):  # noqa: F405
+    def test_tensor_clone_is_independent(self):
+        tensor = hv.from_numpy(np.arange(6, dtype=np.float32))
+        cloned = tensor.clone()
+        recipe = real_generation_recipe_last_dimension_fastest(
+            hv.GenerationRecipe.constant(hv.ConstantGenerationParameters(value=-17.0)),
+            seed=0,
+        )
+        hv.generate_at(cloned, 5, recipe)
+        np.testing.assert_array_equal(
+            hv.to_numpy(tensor), np.arange(6, dtype=np.float32)
+        )
+        self.assertEqual(hv.to_numpy(cloned)[5], -17.0)
+
+    def test_slice_views_share_writes_and_retain_storage(self):
+        values = np.arange(120, dtype=np.float32).reshape(2, 5, 3, 4)
+        tensor = hv.from_numpy(values)
+        view = tensor[:, ::2, -1, :]
+        recipe = real_generation_recipe_last_dimension_fastest(
+            hv.GenerationRecipe.constant(hv.ConstantGenerationParameters(value=-17.0)),
+            seed=0,
+        )
+        hv.generate_at(view, 5, recipe)
+        values[0, 2, 2, 1] = -17.0
+        np.testing.assert_array_equal(hv.to_numpy(tensor), values)
+
+        hv.generate_at(tensor, 119, recipe)
+        values[1, 4, 2, 3] = -17.0
+        np.testing.assert_array_equal(hv.to_numpy(view), values[:, ::2, -1, :])
+        del tensor
+        gc.collect()
+        np.testing.assert_array_equal(hv.to_numpy(view), values[:, ::2, -1, :])
+        hv.generate_at(view, 0, recipe)
+        self.assertEqual(view[0, 0, 0].item(), -17.0)
+
+    def test_packed_slice_views_preserve_neighboring_bits(self):
+        for scalar_type, samples in (
+            (hv.ScalarType.Int4, [-8, -3, 0, 2, 7]),
+            (hv.ScalarType.Float4E2M1, [-6.0, -0.5, 0.0, 1.5, 6.0]),
+            (hv.ScalarType.Float6E2M3, [-2.0, -0.5, 0.0, 1.5, 2.0]),
+        ):
+            with self.subTest(scalar_type=scalar_type):
+                values = np.resize(np.asarray(samples, dtype=np.float32), 100)
+                tensor = hv.from_numpy_converted(
+                    values.reshape(2, 5, 2, 5), scalar_type, CAST
+                )
+                expected = hv.to_numpy(tensor)
+                original_storage = tensor.storage
+                view = tensor[:, ::2, -1, :]
+                self.assertEqual(view.offset, 5)
+                np.testing.assert_array_equal(
+                    hv.to_numpy(view), expected[:, ::2, -1, :]
+                )
+                recipe = real_generation_recipe_last_dimension_fastest(
+                    hv.GenerationRecipe.constant(
+                        hv.ConstantGenerationParameters(value=2.0)
+                    ),
+                    seed=0,
+                )
+                hv.generate_at(view, 0, recipe)
+                expected[0, 0, 1, 0] = 2
+                np.testing.assert_array_equal(hv.to_numpy(tensor), expected)
+                bits = hv.scalar_type_info(scalar_type).storage_bits
+                changed_bits = range(5 * bits, 6 * bits)
+                updated_storage = tensor.storage
+                for bit in range(len(original_storage) * 8):
+                    if bit not in changed_bits:
+                        self.assertEqual(
+                            (original_storage[bit // 8] >> (bit % 8)) & 1,
+                            (updated_storage[bit // 8] >> (bit % 8)) & 1,
+                        )
+
+    def test_iterated_row_shares_storage_for_writes(self):
+        values = np.arange(24, dtype=np.float32).reshape(4, 6)[::-2, ::-2]
+        tensor = hv.Tensor.from_numpy(values)
+        first = next(iter(tensor))
+        recipe = real_generation_recipe_last_dimension_fastest(
+            hv.GenerationRecipe.constant(hv.ConstantGenerationParameters(value=-17.0)),
+            seed=0,
+        )
+        hv.generate_at(first, 0, recipe)
+        self.assertEqual(tensor[0, 0].item(), -17.0)
+
+    def test_new_axes_share_storage_for_writes(self):
+        values = np.arange(24, dtype=np.float32).reshape(2, 3, 4)
+        tensor = hv.Tensor.from_numpy(values)
+        recipe = real_generation_recipe_last_dimension_fastest(
+            hv.GenerationRecipe.constant(hv.ConstantGenerationParameters(value=-17.0)),
+            seed=0,
+        )
+        hv.generate_at(tensor[None, ..., None], 23, recipe)
+        self.assertEqual(tensor[-1, -1, -1].item(), -17.0)
+
+    def test_arithmetic_on_a_sliced_tensor(self):
+        values = np.arange(120, dtype=np.float32).reshape(2, 5, 3, 4)
+        tensor = hv.from_numpy(values)
+        view = tensor[:, ::2, -1, :]
+        np.testing.assert_array_equal(
+            hv.to_numpy(view * 2.0 + 1.0), values[:, ::2, -1, :] * 2.0 + 1.0
+        )
+
     def test_tensor_arithmetic_matches_numpy(self):
         x_values = np.asarray(
             [[[1.0, -2.0], [3.0, 4.0]], [[-1.0, 2.0], [5.0, -6.0]]],
