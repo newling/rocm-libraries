@@ -7,6 +7,7 @@
 #include <TensileLite/Client/hostnumerics/MafInitialization.hpp>
 #include <TensileLite/Client/hostnumerics/MxOperand.hpp>
 #include <hipblaslt/hostnumerics/HipblasltDataInitialization.hpp>
+#include <hipblaslt_datatype2string.hpp>
 
 #include "mx_tile128x4.hpp"
 
@@ -15,7 +16,9 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -36,17 +39,19 @@ namespace hipblaslt::hostnumerics
 
     namespace
     {
-        bool isMaf(hipblaslt_initialization mode)
+        std::optional<maf::Mode> mafMode(hipblaslt_initialization mode)
         {
-            return mode == hipblaslt_initialization::maf2_0
-                   || mode == hipblaslt_initialization::maf2_0_unit_scale
-                   || mode == hipblaslt_initialization::maf1_0;
-        }
-        maf::Mode mafMode(hipblaslt_initialization mode)
-        {
-            return mode == hipblaslt_initialization::maf1_0              ? maf::Mode::Maf1
-                   : mode == hipblaslt_initialization::maf2_0_unit_scale ? maf::Mode::Maf2UnitScale
-                                                                         : maf::Mode::Maf2;
+            switch(mode)
+            {
+            case hipblaslt_initialization::maf1_0:
+                return maf::Mode::Maf1;
+            case hipblaslt_initialization::maf2_0:
+                return maf::Mode::Maf2;
+            case hipblaslt_initialization::maf2_0_unit_scale:
+                return maf::Mode::Maf2UnitScale;
+            default:
+                return std::nullopt;
+            }
         }
 
         // Compatibility values inherited from hipblaslt_init_alt_impl_big/small.
@@ -638,7 +643,7 @@ namespace hipblaslt::hostnumerics
         const ScalarType hostDataType = scalarType(dataType);
         const ScalarType hostScaleType
             = scaleType == HIP_R_8F_E4M3 ? ScalarType::E4M3 : scalarType(scaleType);
-        if(isMaf(initialization))
+        if(const auto mode = mafMode(initialization))
         {
             auto generated = MxTensor::allocate(std::move(shape),
                                                 hostDataType,
@@ -646,7 +651,7 @@ namespace hipblaslt::hostnumerics
                                                 static_cast<ptrdiff_t>(leadingDimension),
                                                 blockAxis,
                                                 blockSize);
-            maf::fill(generated, mafMode(initialization), static_cast<size_t>(role), batchIndex);
+            maf::fill(generated, *mode, static_cast<size_t>(role), batchIndex);
             return generated;
         }
         if(initialization == hipblaslt_initialization::integer_exact
@@ -789,8 +794,8 @@ namespace hipblaslt::hostnumerics
         case hipblaslt_initialization::maf2_0:
         case hipblaslt_initialization::maf2_0_unit_scale:
         case hipblaslt_initialization::maf1_0:
-            throw std::runtime_error(
-                "MAF initialization fills tensors directly and has no generation recipe.");
+            throw std::invalid_argument(std::string(hipblaslt_initialization2string(initialization))
+                                        + " is not supported by this client; use hipblaslt-bench");
         }
         throw std::runtime_error("Unsupported hipBLASLt tensor initialization mode.");
     }
@@ -800,7 +805,7 @@ namespace hipblaslt::hostnumerics
                                                      initialization::OperandSequence operand,
                                                      uint64_t                        seed)
     {
-        if(isMaf(mode))
+        if(hipblaslt_initialization_is_gemm_only(mode))
             throw std::runtime_error(
                 "The grouped-GEMM benchmark does not support MAF initialization.");
         switch(mode)
@@ -874,13 +879,12 @@ namespace hipblaslt::hostnumerics
            && initialization != hipblaslt_initialization::integer_exact)
             throw std::runtime_error(
                 "An integer-exact pattern requires integer_exact initialization.");
-        if(isMaf(initialization))
+        if(const auto mode = mafMode(initialization))
         {
             maf::validateType(destination.type());
             if(!forceNaN)
             {
-                maf::fill(
-                    destination, mafMode(initialization), static_cast<size_t>(role), batchIndex);
+                maf::fill(destination, *mode, static_cast<size_t>(role), batchIndex);
                 return;
             }
         }

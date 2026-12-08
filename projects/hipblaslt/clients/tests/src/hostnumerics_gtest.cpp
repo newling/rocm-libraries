@@ -982,6 +982,17 @@ TEST(HostNumericsDataInitializationBridge, UnsupportedModesThrowInsteadOfProduci
                                       defaultInitializationSeed,
                                       TrigonometricComponent::Cosine),
                  std::runtime_error);
+
+    for(auto mode : {hipblaslt_initialization::maf1_0,
+                     hipblaslt_initialization::maf2_0,
+                     hipblaslt_initialization::maf2_0_unit_scale})
+    {
+        EXPECT_THROW(initializationRecipe(ScalarType::Float32,
+                                          mode,
+                                          defaultInitializationSeed,
+                                          TrigonometricComponent::Cosine),
+                     std::invalid_argument);
+    }
 }
 
 TEST(HostNumericsDataInitializationBridge, PinnedTensorInitializationUploadsToDevice)
