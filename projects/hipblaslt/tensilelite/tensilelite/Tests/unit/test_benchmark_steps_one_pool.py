@@ -9,6 +9,7 @@ Ductile consumes benchmark results before deriving its next candidates.
 """
 
 import importlib
+import multiprocessing
 import os
 import sys
 import threading
@@ -126,6 +127,19 @@ def _stubFinishFiles(markerPath, objects):
 
 def _workerPid(_item):
     return os.getpid()
+
+
+def _buildInPoolWorker():
+    def workflow():
+        return (yield Build.BuildStage(Build.Phase.DERIVE, _workerPid, [0, 1]))
+
+    return os.getpid(), Build.runBuildStages([workflow()], 2)[0].result()
+
+
+def test_build_inside_multiprocessing_pool_runs_inline():
+    with multiprocessing.get_context("spawn").Pool(1) as pool:
+        owner, workers = pool.apply(_buildInPoolWorker)
+    assert workers == [owner, owner]
 
 
 def _workerPidSlow(_item):

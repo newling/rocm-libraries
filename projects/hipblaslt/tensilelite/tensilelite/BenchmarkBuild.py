@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass
 from enum import IntEnum, auto
+from multiprocessing import current_process
 from typing import Callable, Optional
 
 from joblib.executor import get_memmapping_executor
@@ -253,6 +254,9 @@ def _runStages(workflows, budget, *, timeCompilation=False):
             aborted = True
     width = 1
     executor = None
+    # A multiprocessing.Pool worker cannot start child processes. Its inline
+    # link jobs can still use the caller's thread budget.
+    maxWorkers = 1 if current_process().daemon else budget
     # Keep worker thread-pool caps fixed across width changes so growing the pool
     # within or across runBuildStages calls reuses warm workers; using joblib's
     # MemmappingExecutor ensures crash-free handoff with ParallelMap2.
@@ -271,7 +275,7 @@ def _runStages(workflows, budget, *, timeCompilation=False):
             if not groups:
                 continue
             count = sum(len(s.stage.items) for s in groups)
-            demand = min(count, budget)
+            demand = min(count, maxWorkers)
             if demand > 1:
                 liveWidth = _liveExecutorWidth()
                 target = min(budget, max(width, demand, liveWidth))
