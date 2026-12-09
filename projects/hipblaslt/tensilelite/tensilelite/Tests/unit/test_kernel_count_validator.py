@@ -142,3 +142,97 @@ def test_run_and_verify_parallel_uses_unique_workdirs_and_propagates_worker_coun
     assert validator.run_and_verify(yaml_dir, arch="gfx950", parallel=2, tensile_path=tensile_stub)
     assert len(set(seen_workdirs)) == 2
     assert seen_worker_counts == ["2", "2"]
+
+
+def test_validate_tensile_log_handles_dict_baseline_and_regression(tmp_path):
+    baseline = _write_baseline(
+        tmp_path,
+        {
+            "gemm/fp32_tn.yaml": {
+                "gfx950": {
+                    "problem_0": {"actual": 10, "expected": 20},
+                }
+            },
+            "benchmark_runs/fp32_tn.yaml": {
+                "gfx950": {
+                    "problem_0": {"actual": 80, "expected": 160},
+                }
+            },
+        },
+    )
+    log_pass = tmp_path / "pass.log"
+    log_pass.write_text(
+        "# Config: tensilelite/Tests/common/benchmark_runs/fp32_tn.yaml\n"
+        "# Actual Solutions: 80 / 160 after SolutionStructs\n"
+        "# Actual Solutions: 80 / 80 after KernelWriter\n"
+    )
+    log_fail = tmp_path / "fail.log"
+    log_fail.write_text(
+        "# Config: tensilelite/Tests/common/benchmark_runs/fp32_tn.yaml\n"
+        "# Actual Solutions: 40 / 160 after SolutionStructs\n"
+    )
+    validator = kcv.KernelCountValidator(baseline_path=baseline)
+    assert validator.validate_tensile_log(log_pass, arch="gfx950") is True
+    assert validator.validate_tensile_log(log_fail, arch="gfx950") is False
+
+
+def test_run_and_update_baseline_unpacks_actual_attempted_tuples(tmp_path, monkeypatch):
+    baseline = _write_baseline(tmp_path, {})
+    yaml_dir = tmp_path / "common"
+    yp = yaml_dir / "gemm" / "sample.yaml"
+    yp.parent.mkdir(parents=True)
+    yp.write_text(
+        "TestParameters:\n"
+        "  marks: [skip-gfx900]\n"
+        "BenchmarkProblems:\n"
+        "  - - DataType: s\n"
+        "      TransposeA: False\n"
+        "      TransposeB: True\n"
+        "    - ForkParameters:\n"
+        "        - DepthU: [16, 32]\n"
+    )
+    monkeypatch.setattr(
+        kcv.KernelCountValidator,
+        "run_tensile_and_get_actual",
+        lambda self, *a, **kw: [(1, 2)],
+    )
+    validator = kcv.KernelCountValidator(baseline_path=baseline)
+    validator.run_and_update_baseline(yaml_dir, arch="gfx950", tensile_path=tmp_path / "Tensile")
+    saved = json.loads(baseline.read_text())
+    entry = saved["gemm/sample.yaml"]["gfx950"]["problem_0_s_NT"]
+    assert entry == {"expected": 2, "actual": 1}
+
+
+def test_arch_filtering_honors_requested_arch(tmp_path, monkeypatch):
+    baseline = _write_baseline(
+        tmp_path,
+        {"gemm/gfx942_only.yaml": {"gfx942": {"problem_0": {"actual": 4, "expected": 4}}}},
+    )
+    yaml_dir = tmp_path / "common"
+    yp = yaml_dir / "gemm" / "gfx942_only.yaml"
+    yp.parent.mkdir(parents=True)
+    yp.write_text(
+        "TestParameters:\n"
+        "  marks: [skip-gfx950, skip-gfx900]\n"
+        "BenchmarkProblems:\n"
+        "  - - DataType: s\n"
+        "    - ForkParameters:\n"
+        "        - DepthU: [16]\n"
+    )
+    tensile_stub = tmp_path / "Tensile"
+    tensile_stub.write_text("#!/usr/bin/env python3\n")
+
+    monkeypatch.setattr(
+        kcv.subprocess,
+        "run",
+        lambda cmd, *a, **kw: subprocess.CompletedProcess(
+            cmd, 0, stdout="# Actual Solutions: 4 / 4 after SolutionStructs\n", stderr=""
+        ),
+    )
+    validator = kcv.KernelCountValidator(baseline_path=baseline)
+    assert validator.run_and_verify(yaml_dir, arch="gfx942", tensile_path=tensile_stub) is True
+
+
+def test_default_yaml_dir_points_to_tensilelite_tree():
+    src = (scripts_dir / "kernel_count_validator.py").read_text()
+    assert 'default=Path("tensilelite/Tests/common")' in src

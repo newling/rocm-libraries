@@ -59,26 +59,37 @@ class KernelCountValidator:
 
     def _is_gfx950_yaml(self, yaml_data: Dict) -> bool:
         """Check if YAML targets gfx950"""
-        # Check GlobalParameters Architecture
-        global_params = yaml_data.get("GlobalParameters", {})
-        arch = global_params.get("Architecture", "")
-        if arch == "gfx950":
-            return True
+        return self._is_arch_yaml(yaml_data, "gfx950")
 
-        # Check ISA
-        isa = global_params.get("ISA", [])
-        if [9, 5, 0] in isa or [[9, 5, 0]] == isa:
-            return True
+    @staticmethod
+    def _arch_to_isa(arch: str) -> Optional[List[int]]:
+        match = re.match(r"^gfx(\d+)([0-9a-fA-F])([0-9a-fA-F])$", arch)
+        if not match:
+            return None
+        return [int(match.group(1)), int(match.group(2), 16), int(match.group(3), 16)]
 
-        # Check TestParameters marks (skip-gfx950 means NOT for gfx950)
-        test_params = yaml_data.get("TestParameters", {})
-        marks = test_params.get("marks", [])
-        if "skip-gfx950" in marks:
+    def _is_arch_yaml(self, yaml_data: Dict, arch: str = "gfx950") -> bool:
+        """Check if YAML targets the requested architecture."""
+        if not isinstance(yaml_data, dict):
             return False
 
-        # If it skips many archs but not gfx950, assume it's for gfx950
-        skip_marks = [m for m in marks if m.startswith("skip-gfx")]
-        if skip_marks and "skip-gfx950" not in skip_marks:
+        test_params = yaml_data.get("TestParameters") or {}
+        marks = test_params.get("marks") or []
+        if f"skip-{arch}" in marks:
+            return False
+
+        global_params = yaml_data.get("GlobalParameters") or {}
+        yaml_arch = global_params.get("Architecture", "")
+        if yaml_arch:
+            return yaml_arch == arch
+
+        isa = global_params.get("ISA") or []
+        if isa:
+            target_isa = self._arch_to_isa(arch)
+            if target_isa is not None:
+                return target_isa in isa or [target_isa] == isa
+
+        if "BenchmarkProblems" in yaml_data:
             return True
 
         return False
@@ -199,12 +210,12 @@ class KernelCountValidator:
 
         return "_".join(sig_parts)
 
-    def calculate_yaml_counts(self, yaml_path: Path) -> Dict[str, int]:
+    def calculate_yaml_counts(self, yaml_path: Path, arch: str = "gfx950") -> Dict[str, int]:
         """Calculate expected kernel counts for all problems in a YAML"""
         with open(yaml_path, 'r') as f:
             yaml_data = yaml.safe_load(f)
 
-        if not self._is_gfx950_yaml(yaml_data):
+        if not self._is_arch_yaml(yaml_data, arch):
             return {}
 
         # Skip ductile backend - it uses evolutionary search, not exhaustive enumeration
@@ -243,7 +254,7 @@ class KernelCountValidator:
 
         return problem_counts
 
-    def generate_baseline(self, yaml_dir: Path):
+    def generate_baseline(self, yaml_dir: Path, arch: str = "gfx950"):
         """Generate baseline from all YAML files in directory"""
         yaml_files = []
         for pattern in ["**/*.yaml", "**/*.yml"]:
@@ -253,14 +264,14 @@ class KernelCountValidator:
             print(f"No YAML files found in {yaml_dir}")
             return
 
-        print(f"Scanning {len(yaml_files)} YAML files for gfx950 configs...")
+        print(f"Scanning {len(yaml_files)} YAML files for {arch} configs...")
 
         new_baseline = {}
         processed = 0
 
         for yaml_path in sorted(yaml_files):
             try:
-                counts = self.calculate_yaml_counts(yaml_path)
+                counts = self.calculate_yaml_counts(yaml_path, arch=arch)
                 if counts:
                     # Use relative path from yaml_dir
                     try:
@@ -270,7 +281,7 @@ class KernelCountValidator:
 
                     # Store with architecture key
                     new_baseline[str(rel_path)] = {
-                        "gfx950": counts
+                        arch: counts
                     }
                     processed += 1
 
@@ -282,9 +293,9 @@ class KernelCountValidator:
         if new_baseline:
             self.baseline = new_baseline
             self._save_baseline()
-            print(f"\n✓ Processed {processed} gfx950 YAML files")
+            print(f"\n✓ Processed {processed} {arch} YAML files")
         else:
-            print("✗ No gfx950 YAML files found")
+            print(f"✗ No {arch} YAML files found")
 
     def validate_tensile_log(self, log_path: Path, arch: str = "gfx950") -> bool:
         """Validate Tensile output against baseline"""
@@ -297,28 +308,24 @@ class KernelCountValidator:
             print("✗ Could not find Config path in log")
             return False
 
-        config_path = Path(config_match.group(1)).name
+        config_full = Path(config_match.group(1).strip())
+        config_path = config_full.name
 
-        # Find matching baseline entry
+        # Find matching baseline entry (preferring path-suffix match over bare filename)
+        rel_key = self._find_baseline_key(config_full)
         baseline_entry = None
-        for key in self.baseline.keys():
-            if Path(key).name == config_path:
-                baseline_data = self.baseline[key]
-                # Check if architecture key exists
-                if arch in baseline_data:
-                    baseline_entry = baseline_data[arch]
-                elif isinstance(baseline_data, dict) and "problem_" in str(list(baseline_data.keys())[0] if baseline_data else ""):
-                    # Old format without arch key
-                    baseline_entry = baseline_data
-                break
+        if rel_key is not None:
+            baseline_data = self.baseline[rel_key]
+            if arch in baseline_data:
+                baseline_entry = baseline_data[arch]
+            elif isinstance(baseline_data, dict) and "problem_" in str(list(baseline_data.keys())[0] if baseline_data else ""):
+                baseline_entry = baseline_data
 
         if not baseline_entry:
             print(f"✗ No baseline found for {config_path} (arch: {arch})")
             return False
 
-        # Extract "Actual Solutions: X / Y" from log
-        solution_pattern = r'# Actual Solutions:\s+(\d+)\s+/\s+(\d+)'
-        matches = re.findall(solution_pattern, log_content)
+        matches = self.parse_actual_counts_from_log(log_content)
 
         if not matches:
             print("✗ Could not find solution counts in log")
@@ -326,15 +333,13 @@ class KernelCountValidator:
 
         # Tensile may have multiple benchmark steps
         all_passed = True
-        for idx, (actual_str, attempted_str) in enumerate(matches):
-            actual = int(actual_str)
-            attempted = int(attempted_str)
-
+        problem_keys = list(baseline_entry.keys())
+        for idx, (actual, _attempted) in enumerate(matches):
             # Try to match with baseline problems
-            problem_keys = list(baseline_entry.keys())
             if idx < len(problem_keys):
                 problem_key = problem_keys[idx]
-                expected = baseline_entry[problem_key]
+                entry = baseline_entry[problem_key]
+                expected = entry.get("actual", entry.get("expected", 0)) if isinstance(entry, dict) else entry
 
                 if actual < expected:
                     print(f"✗ {config_path}::{problem_key} [{arch}]")
@@ -352,12 +357,12 @@ class KernelCountValidator:
 
         return all_passed
 
-    def check_yaml(self, yaml_path: Path):
+    def check_yaml(self, yaml_path: Path, arch: str = "gfx950"):
         """Check a single YAML and print expected counts"""
-        counts = self.calculate_yaml_counts(yaml_path)
+        counts = self.calculate_yaml_counts(yaml_path, arch=arch)
 
         if not counts:
-            print(f"✗ {yaml_path.name}: Not a gfx950 YAML or no problems found")
+            print(f"✗ {yaml_path.name}: Not a {arch} YAML or no problems found")
             return
 
         print(f"Expected kernel counts for {yaml_path.name}:")
@@ -403,10 +408,10 @@ class KernelCountValidator:
     def run_tensile_and_get_actual(self, yaml_path: Path, arch: str = "gfx950",
                                     tensile_path: Optional[Path] = None,
                                     output_dir: Optional[Path] = None,
-                                    env: Optional[Dict[str, str]] = None) -> List[int]:
+                                    env: Optional[Dict[str, str]] = None) -> List[Tuple[int, int]]:
         """Run Tensile on a YAML file and extract actual solution counts.
 
-        Returns list of actual counts (one per problem/benchmark step).
+        Returns list of (actual, attempted) tuples (one per problem/benchmark step).
         """
         if tensile_path is None:
             # Find Tensile script relative to this script
@@ -873,7 +878,7 @@ class KernelCountValidator:
             try:
                 with open(yaml_path, 'r') as f:
                     yaml_data = yaml.safe_load(f)
-                if self._is_gfx950_yaml(yaml_data) and not self._is_ductile_backend(yaml_data):
+                if self._is_arch_yaml(yaml_data, arch) and not self._is_ductile_backend(yaml_data):
                     valid_yamls.append(yaml_path)
             except Exception:
                 pass
@@ -1023,13 +1028,13 @@ class KernelCountValidator:
             try:
                 with open(yaml_path, 'r') as f:
                     yaml_data = yaml.safe_load(f)
-                if self._is_gfx950_yaml(yaml_data) and not self._is_ductile_backend(yaml_data):
+                if self._is_arch_yaml(yaml_data, arch) and not self._is_ductile_backend(yaml_data):
                     valid_yamls.append(yaml_path)
             except Exception:
                 pass
 
         if not valid_yamls:
-            print("No valid gfx950 YAML files found")
+            print(f"No valid {arch} YAML files found")
             return
 
         if logs_dir is None:
@@ -1196,8 +1201,8 @@ class KernelCountValidator:
             print(f"✗ Failed to parse YAML: {e}")
             return False
 
-        if not self._is_gfx950_yaml(yaml_data):
-            print(f"✗ {yaml_path.name} is not a gfx950-compatible YAML")
+        if not self._is_arch_yaml(yaml_data, arch):
+            print(f"✗ {yaml_path.name} is not a {arch}-compatible YAML")
             return False
 
         if self._is_ductile_backend(yaml_data):
@@ -1205,7 +1210,7 @@ class KernelCountValidator:
             return False
 
         # Calculate expected counts from ForkParameters
-        expected_counts = self.calculate_yaml_counts(yaml_path)
+        expected_counts = self.calculate_yaml_counts(yaml_path, arch=arch)
 
         print(f"Running Tensile on {yaml_path.name}...")
 
@@ -1314,7 +1319,7 @@ class KernelCountValidator:
                 with open(yaml_path, 'r') as f:
                     yaml_data = yaml.safe_load(f)
 
-                if not self._is_gfx950_yaml(yaml_data):
+                if not self._is_arch_yaml(yaml_data, arch):
                     continue
 
                 if self._is_ductile_backend(yaml_data):
@@ -1322,7 +1327,7 @@ class KernelCountValidator:
                     continue
 
                 # Calculate expected counts
-                expected_counts = self.calculate_yaml_counts(yaml_path)
+                expected_counts = self.calculate_yaml_counts(yaml_path, arch=arch)
                 if not expected_counts:
                     continue
 
@@ -1350,17 +1355,21 @@ class KernelCountValidator:
                     self.baseline[rel_path_str][arch] = {}
 
                 problem_keys = list(expected_counts.keys())
+                total_actual = 0
+                total_expected = 0
                 for idx, problem_key in enumerate(problem_keys):
-                    expected = expected_counts[problem_key]
-                    actual = actual_counts[idx] if idx < len(actual_counts) else 0
+                    if idx < len(actual_counts):
+                        actual, attempted = actual_counts[idx]
+                    else:
+                        actual, attempted = 0, expected_counts[problem_key]
 
                     self.baseline[rel_path_str][arch][problem_key] = {
-                        "expected": expected,
+                        "expected": attempted,
                         "actual": actual
                     }
+                    total_actual += actual
+                    total_expected += attempted
 
-                total_expected = sum(expected_counts.values())
-                total_actual = sum(actual_counts[:len(problem_keys)])
                 print(f"OK ({total_actual}/{total_expected} solutions)")
                 updated += 1
 
@@ -1472,8 +1481,8 @@ def main():
     parser.add_argument(
         "--yaml-dir",
         type=Path,
-        default=Path("Tensile/Tests/common"),
-        help="Directory containing YAML files (default: Tensile/Tests/common)"
+        default=Path("tensilelite/Tests/common"),
+        help="Directory containing YAML files (default: tensilelite/Tests/common)"
     )
 
     parser.add_argument(
@@ -1510,7 +1519,7 @@ def main():
         if not args.yaml_dir.exists():
             print(f"✗ Directory not found: {args.yaml_dir}")
             sys.exit(1)
-        validator.generate_baseline(args.yaml_dir)
+        validator.generate_baseline(args.yaml_dir, arch=args.arch)
 
     elif args.validate:
         if not args.log:
@@ -1531,7 +1540,7 @@ def main():
             print(f"✗ YAML file not found: {args.yaml}")
             sys.exit(1)
 
-        validator.check_yaml(args.yaml)
+        validator.check_yaml(args.yaml, arch=args.arch)
 
     elif args.run_and_update:
         if not args.yaml_dir.exists():
