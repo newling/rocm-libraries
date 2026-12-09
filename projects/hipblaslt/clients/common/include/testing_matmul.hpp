@@ -787,8 +787,9 @@ private:
     hipStream_t m_stream = nullptr;
 };
 
-void testing_matmul(Arguments arg)
+void testing_matmul(const Arguments& arguments)
 {
+    Arguments  arg                  = arguments;
     const auto transA               = char_to_hipblas_operation(arg.transA);
     const auto transB               = char_to_hipblas_operation(arg.transB);
     const bool preswizzledAnyLayout = arg.a_type == HIP_R_4F_E2M1 && arg.b_type == HIP_R_4F_E2M1;
