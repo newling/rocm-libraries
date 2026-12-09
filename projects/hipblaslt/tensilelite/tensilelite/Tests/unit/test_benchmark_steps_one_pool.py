@@ -1054,8 +1054,8 @@ def test_python_profile_nested_run_build_stages_starts_and_stops_yappi_once(tmp_
 def test_synchronous_step_batch_none_does_not_nest_run_build_stages_or_tag_timings(
     tmp_path, stubbedStep
 ):
-    """Feedback backends (stepBatch=None) build synchronously via writeBenchmarkFiles without
-    nesting runBuildStages or tagging timers as benchmark_step.*."""
+    """Feedback backends (stepBatch=None) build each step through the batched step workflow
+    without nesting runBuildStages or tagging timers as benchmark_step.*."""
     depth = 0
     maxDepth = 0
     calls = []
@@ -1071,16 +1071,8 @@ def test_synchronous_step_batch_none_does_not_nest_run_build_stages_or_tag_timin
         finally:
             depth -= 1
 
-    def fakeWriteBenchmarkFiles(*args, **kwargs):
-        # Real writeBenchmarkFiles invokes runBuildStages once for kernel stages.
-        Build.runBuildStages([_ready(["k.co"])], 1)[0].result()
-        with Timing.timing_context("python_kernel_codegen"):
-            pass
-        return ["k.co"], "lib.dat"
-
     stubbedStep.setattr(Build, "runBuildStages", trackedRunBuildStages)
     stubbedStep.setattr(BP, "runBuildStages", trackedRunBuildStages)
-    stubbedStep.setattr(BP, "writeBenchmarkFiles", fakeWriteBenchmarkFiles)
     stubbedStep.setitem(BP.globalParameters, "TimingInstrumentation", True)
     Timing._timing_buffer.clear()
 
@@ -1090,9 +1082,10 @@ def test_synchronous_step_batch_none_does_not_nest_run_build_stages_or_tag_timin
     finally:
         Timing._timing_buffer.clear()
 
-    # One call from TensileBackend.run() and one from writeBenchmarkFiles(); never nested.
+    # One call from TensileBackend.run() and one for the step's build; never nested.
     assert calls == [1, 1]
     assert maxDepth == 1
+    assert stubbedStep.calls[1:] == ["finish files", "solutions", "cache.yaml"]
     assert all(not name.startswith("benchmark_step.") for name in recorded)
     assert "python_kernel_compilation" in recorded
     assert "python_solution_indexing" in recorded

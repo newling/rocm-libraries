@@ -1100,12 +1100,12 @@ def _benchmarkProblemType(backendConfig, problemTypeConfig, problemSizeGroupConf
                         "to see why each parameter combination was rejected."
             return msg
 
-        # Pre-compute benchmark runner helper
-        def buildStep(solutions, isCached, buildOnly):
-            """Build precomputed solutions for a batched step and return its finish callable.
+        def buildStep(solutions, isCached, buildOnly, helperExecutor):
+            """Build precomputed solutions for one step and return its finish callable.
 
             Yield the kernel and file-writing stages and stage the solutions YAML
-            for publication in YAML order. A cache hit goes straight to finishStep.
+            for publication in YAML order. Queue C++ helper compiles on helperExecutor.
+            A cache hit goes straight to finishStep.
             """
             complete = None
             stagedSolutions = None
@@ -1131,7 +1131,7 @@ def _benchmarkProblemType(backendConfig, problemTypeConfig, problemSizeGroupConf
                         sourcePath, debugConfig, getattr(benchmarkStep, "gateTypeArgs", None), deviceId, gfxName, isaInfoMap, probSolMap, archNames)
                 with timing_context("python_kernel_compilation"):
                     filesBuild = prepareBenchmarkFiles(*filesArgs, writeResultsFile=writeResultsFile,
-                                                       helperExecutor=stepBatch.helperExecutor)
+                                                       helperExecutor=helperExecutor)
                 objects = yield from benchmarkKernelStages(filesBuild.kernels)
                 if not solutions:
                     def exitNoSolutions():
@@ -1157,7 +1157,7 @@ def _benchmarkProblemType(backendConfig, problemTypeConfig, problemSizeGroupConf
             """Register candidate derivation and the resulting kernel build as one batched step."""
             def workflow():
                 solutions = yield from stages
-                return (yield from buildStep(solutions, isCached, buildOnly))
+                return (yield from buildStep(solutions, isCached, buildOnly, stepBatch.helperExecutor))
             stepBatch.addStep(cacheDir, workflow())
 
         def benchmark_runner(solutions, isCached=False, buildOnly=False):
@@ -1171,33 +1171,12 @@ def _benchmarkProblemType(backendConfig, problemTypeConfig, problemSizeGroupConf
             """
             nonlocal benchmarkTestFails
             if stepBatch is not None:
-                stepBatch.addStep(cacheDir, buildStep(solutions, isCached, buildOnly))
+                stepBatch.addStep(cacheDir, buildStep(solutions, isCached, buildOnly, stepBatch.helperExecutor))
                 return None
-            files = None
-            numSolutions = 1
-            if not isCached:
-                # New compiles always go to the hash-keyed dir, never overwrite legacy in place.
-                _resetCacheDir(cacheDir)
-                ensurePath(sourcePath)
-                if not solutions:
-                    printExit(noValidSolutionsMessage())
-
-                for solution in solutions:
-                    print2("#    ({}:{}) {}".format(0, 0, getSolutionNameMin(solution, debugConfig.splitGSU)))
-                print2(HR)
-
-                prevCount = len(solutions)
-                filesArgs = (stepBaseDir, solutions, \
-                        benchmarkStep.problemSizes, benchmarkStep.biasTypeArgs, \
-                        benchmarkStep.factorDimArgs, benchmarkStep.activationArgs, \
-                        benchmarkStep.icacheFlushArgs, shortName, [], asmToolchain, srcToolchain, \
-                        sourcePath, debugConfig, getattr(benchmarkStep, "gateTypeArgs", None), deviceId, gfxName, isaInfoMap, probSolMap, archNames)
-                with timing_context("python_kernel_compilation"):
-                    files = writeBenchmarkFiles(*filesArgs, writeResultsFile=writeResultsFile)
-                _indexAndWriteSolutions(solutions, solutionsFileName, benchmarkStep, debugConfig.splitGSU)
-                numSolutions = len(solutions)
-                print1("# Actual Solutions: {} / {} after KernelWriter".format(numSolutions, prevCount))
-            resultsFileName, returncode = finishStep(isCached, buildOnly, files, None, None, numSolutions)
+            with helperCompileExecutor() as helperExecutor:
+                step = buildStep(solutions, isCached, buildOnly, helperExecutor)
+                finish = runBuildStages([step], _poolSize(), timeCompilation=True)[0].result()
+                resultsFileName, returncode = finish()
             if returncode:
                 benchmarkTestFails += 1
             return resultsFileName, returncode
