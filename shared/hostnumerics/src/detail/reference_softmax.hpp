@@ -7,13 +7,13 @@
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
-#include <utility>
 #include <vector>
 
 #include <roc/hostnumerics/softmax.hpp>
 
 #include "index_iteration.hpp"
-#include "reference_common.hpp"
+#include "reference_validation.hpp"
+#include "runtime_tensor_io.hpp"
 
 namespace roc::hostnumerics {
 namespace detail {
@@ -49,49 +49,31 @@ inline void validateSoftmaxInvocation(const SoftmaxInvocation& invocation) {
         "Reference softmax output overlaps input with a different storage mapping.");
 }
 
-inline std::vector<size_t> softmaxSliceCoordinates(size_t sliceIndex, const Shape& shape,
-                                                   size_t axis) {
-    std::vector<size_t> coordinates(shape.rank(), 0);
-    for (size_t dimension = shape.rank(); dimension > 0; --dimension) {
-        const size_t index = dimension - 1;
-        if (index == axis) continue;
-        coordinates[index] = sliceIndex % shape.dimensions()[index];
-        sliceIndex /= shape.dimensions()[index];
-    }
-    return coordinates;
-}
-
 template <typename Accumulator>
 void referenceSoftmaxTyped(const SoftmaxInvocation& invocation) {
+    if (invocation.input.elementCount() == 0) return;
     const RuntimeTensorReader<Accumulator> input(invocation.input);
     const RuntimeTensorWriter<Accumulator> output(invocation.output);
     const size_t axisElements = invocation.input.shape()[invocation.axis];
-    const size_t slices =
-        projectWithoutAxis(invocation.input.shape(), invocation.axis).elementCount();
+    const Shape sliceShape = projectWithoutAxis(invocation.input.shape(), invocation.axis);
     std::vector<Accumulator> exponentials(axisElements);
 
-    for (size_t slice = 0; slice < slices; ++slice) {
-        std::vector<size_t> coordinates =
-            softmaxSliceCoordinates(slice, invocation.input.shape(), invocation.axis);
-        coordinates[invocation.axis] = 0;
-        Accumulator maximum = input(coordinates);
-        for (size_t index = 1; index < axisElements; ++index) {
-            coordinates[invocation.axis] = index;
-            maximum = std::max(maximum, input(coordinates));
-        }
+    forEachAxisSlice(sliceShape, invocation.axis, [&](std::span<const size_t> origin, auto) {
+        const auto load = input.alongAxis(origin, invocation.axis);
+        const auto store = output.alongAxis(origin, invocation.axis);
+        Accumulator maximum = load(0);
+        for (size_t index = 1; index < axisElements; ++index)
+            maximum = std::max(maximum, load(index));
 
         Accumulator sum = Accumulator(0);
         for (size_t index = 0; index < axisElements; ++index) {
-            coordinates[invocation.axis] = index;
-            const Accumulator value = std::exp(input(coordinates) - maximum);
+            const Accumulator value = std::exp(load(index) - maximum);
             exponentials[index] = value;
             sum += value;
         }
-        for (size_t index = 0; index < axisElements; ++index) {
-            coordinates[invocation.axis] = index;
-            output.store(coordinates, exponentials[index] / sum);
-        }
-    }
+        for (size_t index = 0; index < axisElements; ++index)
+            store(index, exponentials[index] / sum);
+    });
 }
 }  // namespace detail
 }  // namespace roc::hostnumerics

@@ -227,18 +227,16 @@ class RuntimeVectorReader {
    public:
     explicit RuntimeVectorReader(const Tensor& view)
         : m_storage(view.rawEncodedBackingStorage()),
-          m_offset(view.layout().offset()),
-          m_stride(view.layout().strides()[0]),
+          m_offsets{view.layout().offset(), view.layout().strides()[0]},
           m_load(runtimeLoadFunction<Accumulator>(view.type())) {}
 
     Accumulator operator[](size_t index) const {
-        return m_load(m_storage, m_offset + static_cast<ptrdiff_t>(index) * m_stride);
+        return m_load(m_storage, m_offsets[index]);
     }
 
    private:
     std::span<const std::byte> m_storage;
-    ptrdiff_t m_offset;
-    ptrdiff_t m_stride;
+    StridedOffsets m_offsets;
     RuntimeLoadFunction<Accumulator> m_load;
 };
 
@@ -256,6 +254,13 @@ class RuntimeTensorReader {
 
     Accumulator operator()(std::span<const size_t> indices) const {
         return m_load(m_storage, preparedElementOffset(m_layout, indices));
+    }
+
+    auto alongAxis(std::span<const size_t> origin, size_t axis) const {
+        const auto offsets = offsetsAlongAxis(m_layout, origin, axis);
+        return [offsets, storage = m_storage, load = m_load](size_t index) {
+            return load(storage, offsets[index]);
+        };
     }
 
    private:
@@ -278,6 +283,13 @@ class RuntimeTensorWriter {
 
     void store(std::span<const size_t> indices, Accumulator value) const {
         m_store(m_storage, preparedElementOffset(m_layout, indices), value);
+    }
+
+    auto alongAxis(std::span<const size_t> origin, size_t axis) const {
+        const auto offsets = offsetsAlongAxis(m_layout, origin, axis);
+        return [offsets, storage = m_storage, store = m_store](size_t index, Accumulator value) {
+            store(storage, offsets[index], value);
+        };
     }
 
    private:

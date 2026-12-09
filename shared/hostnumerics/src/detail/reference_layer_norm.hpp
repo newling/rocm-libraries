@@ -8,40 +8,24 @@
 #include <cstddef>
 #include <optional>
 #include <stdexcept>
-#include <utility>
-#include <vector>
 
 #include <roc/hostnumerics/layer_norm.hpp>
 
 #include "index_iteration.hpp"
-#include "reference_common.hpp"
+#include "reference_validation.hpp"
+#include "runtime_tensor_io.hpp"
 
 namespace roc::hostnumerics {
 namespace detail {
-struct LayerNormPlan {
-    Shape statisticsShape;
-    size_t axisElements = 0;
-    size_t slices = 0;
-};
-
 struct LayerNormInvocation {
     Tensor input;
     LayerNormOutputs outputs;
     LayerNormOptions options;
 };
 
-inline Shape layerNormStatisticsShape(const Shape& inputShape, size_t axis) {
-    std::vector<size_t> dimensions;
-    dimensions.reserve(inputShape.rank() - 1);
-    for (size_t dimension = 0; dimension < inputShape.rank(); ++dimension) {
-        if (dimension != axis) dimensions.push_back(inputShape[dimension]);
-    }
-    return Shape(std::move(dimensions));
-}
-
-inline LayerNormPlan validateLayerNormArguments(const Tensor& input,
-                                                const LayerNormOutputTypes& outputTypes,
-                                                const LayerNormOptions& options) {
+inline Shape validateLayerNormArguments(const Tensor& input,
+                                        const LayerNormOutputTypes& outputTypes,
+                                        const LayerNormOptions& options) {
     if (!isConcreteScalarType(outputTypes.output))
         throw std::runtime_error("Reference LayerNorm output type is invalid.");
     if (outputTypes.mean && !isConcreteScalarType(*outputTypes.mean))
@@ -62,14 +46,10 @@ inline LayerNormPlan validateLayerNormArguments(const Tensor& input,
     if (options.gamma) validateRuntimeVector(*options.gamma, axisElements, "LayerNorm", "gamma");
     if (options.beta) validateRuntimeVector(*options.beta, axisElements, "LayerNorm", "beta");
 
-    return {
-        .statisticsShape = layerNormStatisticsShape(input.shape(), options.axis),
-        .axisElements = axisElements,
-        .slices = projectWithoutAxis(input.shape(), options.axis).elementCount(),
-    };
+    return projectWithoutAxis(input.shape(), options.axis);
 }
 
-inline LayerNormPlan validateLayerNormInvocation(const LayerNormInvocation& invocation) {
+inline Shape validateLayerNormInvocation(const LayerNormInvocation& invocation) {
     const LayerNormOutputTypes outputTypes{
         .output = invocation.outputs.output.type(),
         .mean =
@@ -78,14 +58,14 @@ inline LayerNormPlan validateLayerNormInvocation(const LayerNormInvocation& invo
                                ? std::optional(invocation.outputs.inverseVariance->type())
                                : std::nullopt,
     };
-    LayerNormPlan plan =
+    Shape statisticsShape =
         validateLayerNormArguments(invocation.input, outputTypes, invocation.options);
     if (invocation.outputs.output.shape() != invocation.input.shape())
         throw std::runtime_error("Reference LayerNorm input/output shapes differ.");
-    if (invocation.outputs.mean && invocation.outputs.mean->shape() != plan.statisticsShape)
+    if (invocation.outputs.mean && invocation.outputs.mean->shape() != statisticsShape)
         throw std::runtime_error("Reference LayerNorm mean shape mismatch.");
     if (invocation.outputs.inverseVariance &&
-        invocation.outputs.inverseVariance->shape() != plan.statisticsShape)
+        invocation.outputs.inverseVariance->shape() != statisticsShape)
         throw std::runtime_error("Reference LayerNorm inverse-variance shape mismatch.");
 
     requireProvablyDistinctDestinationElementOffsets(invocation.outputs.output,
@@ -123,33 +103,11 @@ inline LayerNormPlan validateLayerNormInvocation(const LayerNormInvocation& invo
         rejectOverlappingTensorStorage(*invocation.outputs.mean,
                                        *invocation.outputs.inverseVariance,
                                        "Reference LayerNorm statistic outputs overlap.");
-    return plan;
-}
-
-inline std::vector<size_t> layerNormSliceCoordinates(size_t sliceIndex, const Shape& shape,
-                                                     size_t axis) {
-    std::vector<size_t> coordinates(shape.rank(), 0);
-    for (size_t dimension = shape.rank(); dimension > 0; --dimension) {
-        const size_t index = dimension - 1;
-        if (index == axis) continue;
-        coordinates[index] = sliceIndex % shape.dimensions()[index];
-        sliceIndex /= shape.dimensions()[index];
-    }
-    return coordinates;
-}
-
-inline std::vector<size_t> layerNormStatisticsCoordinates(std::span<const size_t> inputCoordinates,
-                                                          size_t axis) {
-    std::vector<size_t> coordinates;
-    coordinates.reserve(inputCoordinates.size() - 1);
-    for (size_t dimension = 0; dimension < inputCoordinates.size(); ++dimension) {
-        if (dimension != axis) coordinates.push_back(inputCoordinates[dimension]);
-    }
-    return coordinates;
+    return statisticsShape;
 }
 
 template <typename Accumulator>
-void referenceLayerNormTyped(const LayerNormInvocation& invocation, const LayerNormPlan& plan) {
+void referenceLayerNormTyped(const LayerNormInvocation& invocation, const Shape& statisticsShape) {
     const RuntimeTensorReader<Accumulator> input(invocation.input);
     const RuntimeTensorWriter<Accumulator> output(invocation.outputs.output);
     std::optional<RuntimeTensorWriter<Accumulator>> mean;
@@ -163,39 +121,35 @@ void referenceLayerNormTyped(const LayerNormInvocation& invocation, const LayerN
     if (invocation.options.beta) beta.emplace(*invocation.options.beta);
 
     const Accumulator epsilon = static_cast<Accumulator>(invocation.options.epsilon);
+    const size_t axisElements = invocation.input.shape()[invocation.options.axis];
+    forEachAxisSlice(
+        statisticsShape, invocation.options.axis,
+        [&](std::span<const size_t> origin, std::span<const size_t> statisticsCoordinates) {
+            const auto load = input.alongAxis(origin, invocation.options.axis);
+            const auto store = output.alongAxis(origin, invocation.options.axis);
+            Accumulator average = Accumulator(0);
+            Accumulator secondMoment = Accumulator(0);
+            for (size_t index = 0; index < axisElements; ++index) {
+                const Accumulator value = load(index);
+                const Accumulator delta = value - average;
+                average += delta / static_cast<Accumulator>(index + 1);
+                const Accumulator deltaAfterUpdate = value - average;
+                secondMoment += delta * deltaAfterUpdate;
+            }
+            const Accumulator inverse =
+                Accumulator(1) /
+                std::sqrt(secondMoment / static_cast<Accumulator>(axisElements) + epsilon);
 
-    for (size_t slice = 0; slice < plan.slices; ++slice) {
-        std::vector<size_t> coordinates =
-            layerNormSliceCoordinates(slice, invocation.input.shape(), invocation.options.axis);
-        Accumulator average = Accumulator(0);
-        Accumulator secondMoment = Accumulator(0);
-        for (size_t index = 0; index < plan.axisElements; ++index) {
-            coordinates[invocation.options.axis] = index;
-            const Accumulator value = input(coordinates);
-            const Accumulator delta = value - average;
-            average += delta / static_cast<Accumulator>(index + 1);
-            const Accumulator deltaAfterUpdate = value - average;
-            secondMoment += delta * deltaAfterUpdate;
-        }
-        const Accumulator inverse =
-            Accumulator(1) /
-            std::sqrt(secondMoment / static_cast<Accumulator>(plan.axisElements) + epsilon);
-
-        if (mean || inverseVariance) {
-            const std::vector<size_t> statisticsCoordinates =
-                layerNormStatisticsCoordinates(coordinates, invocation.options.axis);
             if (mean) mean->store(statisticsCoordinates, average);
             if (inverseVariance) inverseVariance->store(statisticsCoordinates, inverse);
-        }
 
-        for (size_t index = 0; index < plan.axisElements; ++index) {
-            coordinates[invocation.options.axis] = index;
-            Accumulator value = (input(coordinates) - average) * inverse;
-            if (gamma) value *= (*gamma)[index];
-            if (beta) value += (*beta)[index];
-            output.store(coordinates, value);
-        }
-    }
+            for (size_t index = 0; index < axisElements; ++index) {
+                Accumulator value = (load(index) - average) * inverse;
+                if (gamma) value *= (*gamma)[index];
+                if (beta) value += (*beta)[index];
+                store(index, value);
+            }
+        });
 }
 }  // namespace detail
 }  // namespace roc::hostnumerics

@@ -11,8 +11,8 @@ void testReferenceSoftmax() {
     using namespace roc::hostnumerics;
 
     const Shape shape{2, 3, 2};
-    Tensor input(ScalarType::Float16, Layout(shape, {1, 3, 10}, 0));
-    Tensor output(ScalarType::Float32, Layout(shape, {1, 4, 12}, 0));
+    Tensor input(ScalarType::Float16, Layout(shape, {1, -3, 10}, 6));
+    Tensor output(ScalarType::Float32, Layout(shape, {-1, 4, 12}, 1));
     for (size_t batch = 0; batch < 2; ++batch) {
         for (size_t row = 0; row < 2; ++row) {
             for (size_t column = 0; column < 3; ++column) {
@@ -53,13 +53,26 @@ void testReferenceSoftmax() {
         rejectedBeforeAllocation = true;
     }
     require(rejectedBeforeAllocation, "Owning reference softmax accepted an invalid problem.");
+
+    const Tensor singleton(ScalarType::Float32,
+                           Layout(Shape{1}, {std::numeric_limits<ptrdiff_t>::min()}, 0));
+    referenceSoftmaxInto(singleton, singleton, 0, ScalarType::Float32);
+    require(singleton.loadAs<float>({0}, truncateAndWrap) == 1.0f,
+            "Reference softmax used the stride of a singleton axis.");
+
+    // An empty outer dimension means even a very long axis needs no temporary storage.
+    const Tensor empty(ScalarType::Float32,
+                       Layout(Shape{std::numeric_limits<size_t>::max(), 0}, {1, 1}, 0));
+    referenceSoftmaxInto(empty, empty, 0, ScalarType::Float32);
+    requireError([&] { referenceSoftmaxInto(empty, empty, 1, ScalarType::Float32); },
+                 "Reference softmax accepted an empty normalized axis.");
 }
 
 void testReferenceLayerNorm() {
     using namespace roc::hostnumerics;
 
     const Shape shape{2, 3, 2};
-    Tensor input(ScalarType::Float32, Layout(shape, {1, 3, 10}, 0));
+    Tensor input(ScalarType::Float32, Layout(shape, {1, -3, 10}, 6));
     for (size_t batch = 0; batch < 2; ++batch) {
         for (size_t row = 0; row < 2; ++row) {
             for (size_t column = 0; column < 3; ++column)
@@ -74,9 +87,9 @@ void testReferenceLayerNorm() {
         ScalarType::Float16, Shape{3}, std::span<const float>(gammaValues), truncateAndWrap);
     const Tensor beta = Tensor::copyValuesWithConversion(
         ScalarType::BFloat16, Shape{3}, std::span<const float>(betaValues), truncateAndWrap);
-    Tensor output(ScalarType::Float32, Layout(shape, {1, 4, 12}, 0));
-    Tensor mean(ScalarType::Float32, Layout(Shape{2, 2}, {3, 1}, 0));
-    Tensor inverseVariance(ScalarType::Float32, Layout(Shape{2, 2}, {1, 3}, 0));
+    Tensor output(ScalarType::Float32, Layout(shape, {1, -4, 12}, 8));
+    Tensor mean(ScalarType::Float32, Layout(Shape{2, 2}, {3, -1}, 1));
+    Tensor inverseVariance(ScalarType::Float32, Layout(Shape{2, 2}, {-1, 3}, 1));
 
     LayerNormOptions options{
         .axis = 1,
@@ -87,8 +100,11 @@ void testReferenceLayerNorm() {
     };
     referenceLayerNormInto(
         input, {.output = output, .mean = mean, .inverseVariance = inverseVariance}, options);
-    require(mean.loadAs<float>({0, 0}, truncateAndWrap) == 2.0f,
-            "Reference LayerNorm mean mismatch.");
+    for (size_t row = 0; row < 2; ++row)
+        for (size_t batch = 0; batch < 2; ++batch)
+            require(mean.loadAs<float>({row, batch}, truncateAndWrap) ==
+                        static_cast<float>(2 + 3 * row + 6 * batch),
+                    "Reference LayerNorm mean mismatch.");
     require(std::abs(inverseVariance.loadAs<float>({0, 0}, truncateAndWrap) -
                      1.0f / std::sqrt(2.0f / 3.0f + 1e-5f)) < 1e-6f,
             "Reference LayerNorm inverse variance mismatch.");
@@ -129,6 +145,7 @@ void testReferenceLayerNorm() {
         {.output = ScalarType::Float32, .mean = ScalarType::Float32},
         {.axis = 0, .accumulatorType = ScalarType::Float32, .epsilon = 1e-5});
     require(rankOneResult.mean && rankOneResult.mean->shape() == Shape{} &&
+                rankOneResult.mean->item<float>(truncateAndWrap) == 2.0f &&
                 !rankOneResult.inverseVariance,
             "Owning reference LayerNorm did not preserve a requested rank-zero statistic.");
 }
