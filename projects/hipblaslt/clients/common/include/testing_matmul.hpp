@@ -2119,8 +2119,13 @@ void testing_matmul_with_bias(const Arguments&                                  
             }
             else
                 hostBytes += batches * ((mxA ? m * k : 0) + (mxB ? k * n : 0)) * sizeof(float);
-            if(isW4A16Scaling(arg.scaleA))
-                hostBytes += size_t(problem.a.leadingDimension()) * m * sizeof(float);
+            if(isW4A16Scaling(arg.scaleA) && numericalValidation)
+            {
+                hostBytes += m * k * realDataTypeSize(TiB);
+                if(isW4A16ZeroPoint(arg.scaleA))
+                    transientBytes = std::max(
+                        transientBytes, w4a16::zeroPointBytes(m, k / w4a16GroupSize(arg.scaleA)));
+            }
 
             size_t     pinned = 0;
             const auto pin
@@ -2917,22 +2922,28 @@ void testing_matmul_with_bias(const Arguments&                                  
         size_t scaleA_col = ((transA == HIPBLAS_OP_T) ? 1 : blockSize(arg.scaleA));
         if(isW4A16Scaling(arg.scaleA))
         {
-            // Keep dequantized A for the reference GEMM.
-            const auto dequantized = generateW4A16Input(hA[i].buf(),
-                                                        hScaleA[i].buf(),
-                                                        TiB,
-                                                        problem.m,
-                                                        problem.k,
-                                                        problem.a.leadingDimension(),
-                                                        w4a16GroupSize(arg.scaleA),
-                                                        isW4A16ZeroPoint(arg.scaleA),
-                                                        arg.int4_encoding);
-            refA.push_back({roc::hostnumerics::Tensor::copyNativeStorage(
-                roc::hostnumerics::Layout(roc::hostnumerics::Shape{static_cast<size_t>(problem.k),
-                                                                   static_cast<size_t>(problem.m)},
-                                          {1, problem.a.leadingDimension()},
-                                          0),
-                std::span<const float>(dequantized))});
+            const int  groupSize = w4a16GroupSize(arg.scaleA);
+            const bool zeroPoint = isW4A16ZeroPoint(arg.scaleA);
+            generateW4A16Input(hA[i].buf(),
+                               hScaleA[i].buf(),
+                               TiB,
+                               problem.m,
+                               problem.k,
+                               problem.a.leadingDimension(),
+                               groupSize,
+                               zeroPoint);
+            if(numericalValidation)
+            {
+                const auto weights
+                    = hA[i].tensor(w4a16::weightType(arg.int4_encoding),
+                                   problem.a.logicalBatchLayout(HIPBLAS_OP_N, 0, false));
+                const auto groups = static_cast<size_t>(problem.k / groupSize);
+                const auto scales
+                    = hScaleA[i].tensor(hipblaslt::hostnumerics::scalarType(TiB),
+                                        roc::hostnumerics::Layout::contiguousFirstDimensionFastest(
+                                            {groups, static_cast<size_t>(problem.m)}));
+                refA.push_back({w4a16::dequantize(weights, scales, groupSize, zeroPoint)});
+            }
             CHECK_HIP_ERROR(synchronize(dA[i], hA[i], block_count));
             CHECK_HIP_ERROR(synchronize(dScaleA[i], hScaleA[i], block_count));
         }
@@ -3104,7 +3115,7 @@ void testing_matmul_with_bias(const Arguments&                                  
             }
             else
             {
-                if(!isBlockScaling(arg.scaleA) && !do_swizzle_a)
+                if(!isBlockScaling(arg.scaleA) && !isW4A16Scaling(arg.scaleA) && !do_swizzle_a)
                     CHECK_HIP_ERROR(copyHostInputToDevice(dA[i], hA[i], problem.a));
                 if(!isBlockScaling(arg.scaleB) && !do_swizzle_b)
                     CHECK_HIP_ERROR(copyHostInputToDevice(dB[i], hB[i], problem.b));
