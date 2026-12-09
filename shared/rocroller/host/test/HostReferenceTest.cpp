@@ -193,6 +193,13 @@ namespace
         const Tensor reference = computeHostReference(inputs, 1.0f, 0.0f);
         require(convertHostReference<float>(reference) == std::vector<float>({4, 4, 4, 4, 4, 4}),
                 "Generated logical-K scales produced the wrong host reference.");
+
+        // Scales 1 and 2 serve the first two B columns. The last uses 4 and 8.
+        MatmulBlockScale const tiledB{scaleTensor(Shape{2, 2}, {127, 128, 129, 130}), 2, 2};
+        const Tensor           tiled
+            = computeHostReference(inputs.a, inputs.b, inputs.c, std::nullopt, tiledB, 1.0f, 0.0f);
+        require(convertHostReference<float>(tiled) == std::vector<float>({6, 6, 6, 6, 24, 24}),
+                "Block-scaled rocRoller GEMM used the wrong free-axis scale tile.");
     }
 
     void testScaleConstruction()

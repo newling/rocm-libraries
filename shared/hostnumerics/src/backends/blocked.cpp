@@ -47,19 +47,22 @@ template <typename Accumulator>
 class BlockScaleReader {
    public:
     explicit BlockScaleReader(const MatmulBlockScale& scale)
-        : m_scales(scale.scales), m_blockSize(scale.blockSize) {}
+        : m_scales(scale.scales),
+          m_blockSize(scale.blockSize),
+          m_freeBlockSize(scale.freeBlockSize) {}
 
     size_t remainingInBlock(size_t reduction) const {
         return m_blockSize - reduction % m_blockSize;
     }
 
     Accumulator operator()(size_t free, size_t reduction) const {
-        return m_scales(free, reduction / m_blockSize);
+        return m_scales(free / m_freeBlockSize, reduction / m_blockSize);
     }
 
    private:
     detail::RuntimeMatrixReader<Accumulator> m_scales;
     size_t m_blockSize;
+    size_t m_freeBlockSize;
 };
 
 SelectedOutputBlockPlan planSelectedOutputBlocks(const GemmInvocation& invocation,

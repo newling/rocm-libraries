@@ -120,10 +120,14 @@ Tensor expectedFloatResult(const GemmTestCase& problem) {
             }
             if (problem.blockScaleA)
                 partial *= problem.blockScaleA->scales.loadAs<float>(
-                    {row, blockBase / problem.blockScaleA->blockSize}, truncateAndWrap);
+                    {row / problem.blockScaleA->freeBlockSize,
+                     blockBase / problem.blockScaleA->blockSize},
+                    truncateAndWrap);
             if (problem.blockScaleB)
                 partial *= problem.blockScaleB->scales.loadAs<float>(
-                    {column, blockBase / problem.blockScaleB->blockSize}, truncateAndWrap);
+                    {column / problem.blockScaleB->freeBlockSize,
+                     blockBase / problem.blockScaleB->blockSize},
+                    truncateAndWrap);
             accumulation += partial;
             blockBase = blockEnd;
         }

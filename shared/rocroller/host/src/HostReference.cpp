@@ -33,15 +33,11 @@ namespace rocRoller::hostnumerics
                                      size_t                                     reductionExtent,
                                      char const*                                name)
         {
-            const size_t blockSize = scale.blockSize;
-            if(blockSize == 0)
-                throw std::runtime_error("rocRoller scale block size must be nonzero.");
-
-            const size_t blockCount = reductionExtent / blockSize
-                                      + static_cast<size_t>(reductionExtent % blockSize != 0);
-            if(scale.scales.shape() != Shape{freeExtent, blockCount})
+            const auto [freeTiles, kTiles] = roc::hostnumerics::MatmulBlockScale::tileCounts(
+                {freeExtent, reductionExtent}, {scale.freeBlockSize, scale.blockSize});
+            if(scale.scales.shape() != Shape{freeTiles, kTiles})
                 throw std::runtime_error(std::string("rocRoller ") + name
-                                         + " scales must have shape [free extent, K block].");
+                                         + " scales must have shape [free tiles, K tiles].");
         }
     }
 

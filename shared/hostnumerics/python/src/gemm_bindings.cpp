@@ -45,10 +45,15 @@ void matmulIntoBound(Tensor a, Tensor b, Tensor output, MatmulOptions options,
 }  // namespace
 
 void registerGemmBindings(nb::module_& module) {
-    nb::class_<MatmulBlockScale>(module, "MatmulBlockScale")
-        .def(nb::init<Tensor, size_t>(), "scales"_a, "block_size"_a)
+    nb::class_<MatmulBlockScale>(
+        module, "MatmulBlockScale",
+        "For a row of A or column of B at coordinate f, use scales[f // free_block_size, "
+        "k // block_size]. A final tile on either axis can be partial.")
+        .def(nb::init<Tensor, size_t, size_t>(), "scales"_a, "block_size"_a,
+             "free_block_size"_a = 1)
         .def_rw("scales", &MatmulBlockScale::scales)
-        .def_rw("block_size", &MatmulBlockScale::blockSize);
+        .def_rw("block_size", &MatmulBlockScale::blockSize)
+        .def_rw("free_block_size", &MatmulBlockScale::freeBlockSize);
 
     nb::class_<MatmulOptions>(module, "_MatmulOptions")
         .def(nb::init<ScalarType>(), "accumulator_type"_a)

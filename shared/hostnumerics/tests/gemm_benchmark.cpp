@@ -36,6 +36,10 @@ using roc::hostnumerics::ScalarType;
 using roc::hostnumerics::Shape;
 using roc::hostnumerics::Tensor;
 
+// Every benchmark profile uses floating-point storage and nearest-even conversion.
+constexpr roc::hostnumerics::ScalarConversionOptions floatingConversion{
+    roc::hostnumerics::IntegerRounding::TowardZero, roc::hostnumerics::IntegerOverflow::ModuloWrap};
+
 struct Options {
     GemmBackend backend = GemmBackend::Blocked;
     std::string profile = "f32";
@@ -134,7 +138,8 @@ Tensor makeMatrix(ScalarType type, const Layout& layout, size_t stream, bool zer
         for (size_t column = 0; column < layout.shape()[1]; ++column) {
             const size_t index = row * layout.shape()[1] + column;
             const int encoded = static_cast<int>((index * 17 + stream * 13) % 15) - 7;
-            tensor.storeFrom({row, column}, zero ? 0.0f : static_cast<float>(encoded) * 0.0625f);
+            tensor.storeFrom({row, column}, zero ? 0.0f : static_cast<float>(encoded) * 0.0625f,
+                             floatingConversion);
         }
     }
     return tensor;
@@ -145,7 +150,7 @@ Tensor makeBlockScales(size_t freeElements, size_t reductionBlocks, size_t strea
     for (size_t free = 0; free < freeElements; ++free) {
         for (size_t block = 0; block < reductionBlocks; ++block) {
             const int exponent = static_cast<int>((free + block + stream) % 3) - 1;
-            scales.storeFrom({free, block}, std::ldexp(1.0f, exponent));
+            scales.storeFrom({free, block}, std::ldexp(1.0f, exponent), floatingConversion);
         }
     }
     return scales;
@@ -186,19 +191,23 @@ void runScalarOracle(const GemmTestCase& problem, const Tensor& destination) {
                 blockBase + std::min({reductions - blockBase, remainingA, remainingB});
             Accumulator partial = Accumulator(0);
             for (size_t reduction = blockBase; reduction < blockEnd; ++reduction)
-                partial += problem.a.loadAs<Accumulator>({row, reduction}) *
-                           problem.b.loadAs<Accumulator>({reduction, column});
+                partial += problem.a.loadAs<Accumulator>({row, reduction}, floatingConversion) *
+                           problem.b.loadAs<Accumulator>({reduction, column}, floatingConversion);
             if (problem.blockScaleA)
                 partial *= problem.blockScaleA->scales.loadAs<Accumulator>(
-                    {row, blockBase / problem.blockScaleA->blockSize});
+                    {row / problem.blockScaleA->freeBlockSize,
+                     blockBase / problem.blockScaleA->blockSize},
+                    floatingConversion);
             if (problem.blockScaleB)
                 partial *= problem.blockScaleB->scales.loadAs<Accumulator>(
-                    {column, blockBase / problem.blockScaleB->blockSize});
+                    {column / problem.blockScaleB->freeBlockSize,
+                     blockBase / problem.blockScaleB->blockSize},
+                    floatingConversion);
             accumulation += partial;
             blockBase = blockEnd;
         }
 
-        destination.storeFrom({row, column}, accumulation);
+        destination.storeFrom({row, column}, accumulation, floatingConversion);
     }
 }
 
@@ -319,8 +328,8 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Benchmark result differs from the scalar oracle.");
         double checksum = 0.0;
         for (const size_t index : validationIndices) {
-            const double observed =
-                output.loadAs<double>({index / options.columns, index % options.columns});
+            const double observed = output.loadAs<double>(
+                {index / options.columns, index % options.columns}, floatingConversion);
             checksum += observed;
         }
 

@@ -1125,14 +1125,13 @@ namespace TensileLite::Client::hostnumerics
 
                 if(computeProduct && mxA && mxB)
                 {
-                    const auto ceilDiv = [](size_t value, size_t divisor) {
-                        return value / divisor + static_cast<size_t>(value % divisor != 0);
-                    };
-                    const size_t blockCountA  = ceilDiv(k, mxA->blockSize);
-                    const size_t blockCountB  = ceilDiv(k, mxB->blockSize);
-                    const size_t tilesA       = ceilDiv(m, mxA->freeBlockSize);
-                    const size_t tilesB       = ceilDiv(n, mxB->freeBlockSize);
-                    auto         layoutScaleA = detail::matrixLayout(problem.mxsa(),
+                    const auto [tilesA, blockCountA]
+                        = roc::hostnumerics::MatmulBlockScale::tileCounts(
+                            {m, k}, {mxA->freeBlockSize, mxA->blockSize});
+                    const auto [tilesB, blockCountB]
+                        = roc::hostnumerics::MatmulBlockScale::tileCounts(
+                            {n, k}, {mxB->freeBlockSize, mxB->blockSize});
+                    auto layoutScaleA = detail::matrixLayout(problem.mxsa(),
                                                              tilesA,
                                                              blockCountA,
                                                              indexMA,
@@ -1541,19 +1540,15 @@ namespace TensileLite::Client::hostnumerics
             const auto& mxA     = *m_state->mxA;
             const auto& mxB     = *m_state->mxB;
             request.blockScaleA = roc::hostnumerics::MatmulBlockScale{
-                repeatMxScaleTiles(Tensor::copyEncodedBackingStorage(mxA.scaleType,
-                                                                     plan.blockScaleA->layout,
-                                                                     plan.blockScaleA->storage),
-                                   m_state->m,
-                                   mxA.freeBlockSize),
-                mxA.blockSize};
+                .scales = Tensor::copyEncodedBackingStorage(
+                    mxA.scaleType, plan.blockScaleA->layout, plan.blockScaleA->storage),
+                .blockSize     = mxA.blockSize,
+                .freeBlockSize = mxA.freeBlockSize};
             request.blockScaleB = roc::hostnumerics::MatmulBlockScale{
-                repeatMxScaleTiles(Tensor::copyEncodedBackingStorage(mxB.scaleType,
-                                                                     plan.blockScaleB->layout,
-                                                                     plan.blockScaleB->storage),
-                                   m_state->n,
-                                   mxB.freeBlockSize),
-                mxB.blockSize};
+                .scales = Tensor::copyEncodedBackingStorage(
+                    mxB.scaleType, plan.blockScaleB->layout, plan.blockScaleB->storage),
+                .blockSize     = mxB.blockSize,
+                .freeBlockSize = mxB.freeBlockSize};
         }
         if(m_state->scaleAlpha)
             translated.scaleAlpha

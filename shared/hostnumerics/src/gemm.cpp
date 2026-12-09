@@ -1,6 +1,7 @@
 // Copyright Advanced Micro Devices, Inc., or its affiliates.
 // SPDX-License-Identifier: MIT
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <set>
@@ -32,6 +33,12 @@ bool isRuntimeGemmAccumulator(ScalarType type) {
     }
 }
 }  // namespace
+
+std::array<size_t, 2> MatmulBlockScale::tileCounts(std::array<size_t, 2> operandExtents,
+                                                   std::array<size_t, 2> tileExtents) {
+    return {detail::ceilDivide(operandExtents[0], tileExtents[0]),
+            detail::ceilDivide(operandExtents[1], tileExtents[1])};
+}
 
 void matmulInto(const Tensor& a, const Tensor& b, Tensor output, const MatmulOptions& options,
                 const IndexRange& range, const Permutation& order, GemmBackend backend) {
@@ -161,12 +168,14 @@ detail::GemmSupportInfo detail::checkRuntimeGemm(const GemmInvocation& problem) 
         if (!blockScale) return {.supported = true};
         const Tensor& scale = blockScale->scales;
         const size_t blockSize = blockScale->blockSize;
-        if (blockSize == 0)
+        if (blockSize == 0 || blockScale->freeBlockSize == 0)
             return {.reason =
-                        std::string("Reference GEMM ") + name + " block size must be nonzero."};
+                        std::string("Reference GEMM ") + name + " block sizes must be nonzero."};
         if (scale.shape().rank() != 2)
             return {.reason = std::string("Reference GEMM ") + name + " must have rank 2."};
-        if (scale.shape()[0] != freeExtent || scale.shape()[1] < ceilDivide(k, blockSize))
+        const auto [freeTiles, kTiles] =
+            MatmulBlockScale::tileCounts({freeExtent, k}, {blockScale->freeBlockSize, blockSize});
+        if (scale.shape()[0] != freeTiles || scale.shape()[1] < kTiles)
             return {.reason =
                         std::string("Reference GEMM ") + name + " block-scale shape mismatch."};
         if (isComplexScalarType(scale.type()))

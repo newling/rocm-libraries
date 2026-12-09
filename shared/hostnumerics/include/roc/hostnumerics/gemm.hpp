@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <set>
@@ -29,12 +30,19 @@ enum class AccumulationRounding {
     AfterProductAndSum,  // Quantizes every product and accumulated sum.
 };
 
-// Real scales shared by `blockSize` consecutive K elements of one operand.
-// `scales` has shape [M for A or N for B, at least ceil(K / blockSize)];
-// `blockSize` must be nonzero.
+// One real scale per rectangular tile of an operand. At (free, k) the scale is
+// scales[free / freeBlockSize, k / blockSize], where free is a row of A or a column of B.
+// Both tile sizes must be nonzero. The last tile on either axis can be partial.
+// The scale tensor must have exactly the required free-axis extent and may have extra K columns.
 struct MatmulBlockScale {
     Tensor scales;
     size_t blockSize;
+    size_t freeBlockSize = 1;
+
+    // Operand, tile and result extents are all in [free, K] order. For example, [5, 7]
+    // elements in [2, 4] tiles need [3, 2] scales. A zero tile size throws std::runtime_error.
+    static std::array<size_t, 2> tileCounts(std::array<size_t, 2> operandExtents,
+                                            std::array<size_t, 2> tileExtents);
 };
 
 // Numerical and execution policy intrinsic to one matrix multiplication.

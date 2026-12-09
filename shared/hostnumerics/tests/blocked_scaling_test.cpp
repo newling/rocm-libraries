@@ -6,6 +6,27 @@
 
 using roc::hostnumerics::test::truncateAndWrap;
 
+// Tutorial: one scale covers two A rows and three K values, including a partial final tile.
+TEST(MatmulBlockScaleTutorial, SharesScalesAcrossRows) {
+    using namespace roc::hostnumerics;
+
+    const Tensor one(1.0f);
+    const Tensor a = one.broadcastTo(Shape{5, 4});
+    const Tensor b = one.broadcastTo(Shape{4, 1});
+    const auto [freeTiles, kTiles] = MatmulBlockScale::tileCounts({5, 4}, {2, 3});
+    const Tensor scales = Tensor::copyNativeValues<float>(Shape{freeTiles, kTiles},
+                                                          std::array<float, 6>{1, 2, 3, 4, 5, 6});
+    MatmulOptions options(ScalarType::Float32);
+    options.blockScaleA = MatmulBlockScale{.scales = scales, .blockSize = 3, .freeBlockSize = 2};
+    const Tensor result =
+        matmul(a, b, ScalarType::Float32, options, std::nullopt, GemmBackend::Blocked);
+
+    // Each pair of rows gets three copies of its first scale and one of its second.
+    const Tensor expected =
+        Tensor::copyNativeValues<float>(Shape{5, 1}, std::array<float, 5>{5, 5, 13, 13, 21});
+    EXPECT_TRUE(compare(result, expected, {}).passed());
+}
+
 namespace blocked_backend_test {
 void testBlockScaleAppliedAfterCompleteScaleSegment() {
     using namespace roc::hostnumerics;

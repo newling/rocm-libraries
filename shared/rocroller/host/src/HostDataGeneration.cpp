@@ -479,11 +479,9 @@ namespace rocRoller::hostnumerics
             throw std::runtime_error(
                 "rocRoller block scales require a stride-one matrix dimension.");
 
-        auto const freeDimension = size_t{1} - blockedDimension;
-        auto const freeExtent    = descriptor.size(freeDimension);
-        auto const blockCount
-            = descriptor.size(blockedDimension) / blockSize
-              + static_cast<size_t>(descriptor.size(blockedDimension) % blockSize != 0);
+        auto const freeDimension            = size_t{1} - blockedDimension;
+        auto const [freeExtent, blockCount] = roc::hostnumerics::MatmulBlockScale::tileCounts(
+            {descriptor.size(freeDimension), descriptor.size(blockedDimension)}, {1, blockSize});
 
         if(blockedDimension == contiguousDimension)
         {

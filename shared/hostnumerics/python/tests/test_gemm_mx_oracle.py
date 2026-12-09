@@ -5,6 +5,79 @@ from _gemm_oracle_support import *  # noqa: F403
 
 
 class GemmMxOracleTests(unittest.TestCase):  # noqa: F405
+    def test_rectangular_scale_tiles_match_numpy_for_full_and_sampled_outputs(self):
+        rows, columns, k = 9, 11, 13
+        left = np.arange(rows * k, dtype=np.float32).reshape(rows, k) % 7 - 3
+        right = np.arange(k * columns, dtype=np.float32).reshape(k, columns) % 5 - 2
+        scales_a = np.asarray([[2, 3, 1], [1, 4, 2], [3, 2, 5]], dtype=np.float32)
+        scales_b = np.asarray([[1, 3, 2, 4], [5, 1, 4, 2]], dtype=np.float32)
+        # Each NumPy operand is scaled elementwise before multiplication. All partial
+        # sums are exactly representable, including the short tiles on both axes.
+        expanded_a = scales_a.repeat(4, axis=0).repeat(5, axis=1)[:rows, :k]
+        expanded_b = scales_b.repeat(6, axis=0).repeat(4, axis=1)[:columns, :k].T
+        expected = (left * expanded_a) @ (right * expanded_b)
+
+        left_tensor = hv.copy_from_numpy(left, layout="compact")
+        right_tensor = hv.copy_from_numpy(right, layout="compact")
+        padded_a = np.pad(scales_a, ((0, 0), (0, 1)), constant_values=np.nan)
+        scale_a = hv.MatmulBlockScale(
+            hv.copy_from_numpy(padded_a, layout="compact"),
+            block_size=5,
+            free_block_size=4,
+        )
+        scale_b = hv.MatmulBlockScale(
+            affine_tensor(scales_b, hv.ScalarType.Float32, [1, 3], 2),
+            block_size=4,
+            free_block_size=6,
+        )
+        options = dict(
+            accumulator_type=hv.ScalarType.Float32,
+            compute_type_a=None,
+            compute_type_b=None,
+            math_mode=hv.MathMode.Default,
+            block_scale_a=scale_a,
+            block_scale_b=scale_b,
+            accumulation_rounding=hv.AccumulationRounding.TypeDefault,
+            conjugate_a=False,
+            conjugate_b=False,
+            backend=hv.GemmBackend.Automatic,
+        )
+        full = hv.matmul(
+            left_tensor,
+            right_tensor,
+            hv.ScalarType.Float32,
+            output_layout=None,
+            **options
+        )
+        np.testing.assert_array_equal(hv.decode_to_numpy(full), expected)
+
+        selected = [0, 7 * columns + 8, rows * columns - 1]
+        output = hv.Tensor(hv.ScalarType.Float32, hv.Shape([rows, columns]))
+        hv.matmul_into(
+            left_tensor,
+            right_tensor,
+            output,
+            indices=set(selected),
+            index_order=hv.LastDimensionFastest(),
+            **options
+        )
+        np.testing.assert_array_equal(
+            hv.decode_to_numpy(output), selected_values(expected, selected)
+        )
+
+        for invalid_free_size in (0, 1, rows + 1):
+            with self.subTest(free_block_size=invalid_free_size), self.assertRaises(
+                RuntimeError
+            ):
+                scale_a.free_block_size = invalid_free_size
+                hv.matmul(
+                    left_tensor,
+                    right_tensor,
+                    hv.ScalarType.Float32,
+                    output_layout=None,
+                    **options
+                )
+
     def test_unequal_mx_blocks_and_k_tail_use_per_k_scale_oracle(self):
         left = np.asarray(
             [
