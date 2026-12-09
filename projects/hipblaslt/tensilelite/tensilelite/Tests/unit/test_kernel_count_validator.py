@@ -104,3 +104,41 @@ def test_verify_from_logs_dir_fails_when_empty(tmp_path):
     empty_logs.mkdir()
     validator = kcv.KernelCountValidator(baseline_path=baseline)
     assert validator.verify_from_logs_dir(empty_logs, arch="gfx950") is False
+
+
+def test_run_and_verify_parallel_uses_unique_workdirs_and_propagates_worker_count(
+    tmp_path, monkeypatch
+):
+    baseline = _write_baseline(
+        tmp_path,
+        {
+            "a/fp32_tn.yaml": {"gfx950": {"problem_0": {"actual": 2, "expected": 2}}},
+            "b/fp32_tn.yaml": {"gfx950": {"problem_0": {"actual": 2, "expected": 2}}},
+        },
+    )
+    yaml_dir = tmp_path / "common"
+    for sub in ("a", "b"):
+        p = yaml_dir / sub / "fp32_tn.yaml"
+        p.parent.mkdir(parents=True)
+        p.write_text(
+            "TestParameters:\n  marks: [skip-gfx900]\nBenchmarkProblems: []\n"
+        )
+    tensile_stub = tmp_path / "Tensile"
+    tensile_stub.write_text("#!/usr/bin/env python3\n")
+
+    monkeypatch.delenv("PYTEST_XDIST_WORKER_COUNT", raising=False)
+    seen_workdirs = []
+    seen_worker_counts = []
+
+    def fake_run(cmd, *args, **kwargs):
+        seen_workdirs.append(cmd[3])
+        seen_worker_counts.append(kwargs.get("env", {}).get("PYTEST_XDIST_WORKER_COUNT"))
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="# Actual Solutions: 2 / 2 after SolutionStructs\n", stderr=""
+        )
+
+    monkeypatch.setattr(kcv.subprocess, "run", fake_run)
+    validator = kcv.KernelCountValidator(baseline_path=baseline)
+    assert validator.run_and_verify(yaml_dir, arch="gfx950", parallel=2, tensile_path=tensile_stub)
+    assert len(set(seen_workdirs)) == 2
+    assert seen_worker_counts == ["2", "2"]

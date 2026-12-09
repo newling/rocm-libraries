@@ -735,18 +735,18 @@ class KernelCountValidator:
         return None
 
     def _run_single_yaml(self, yaml_path: Path, arch: str, tensile_path: Path,
-                         work_base: Path) -> Tuple[Path, bool, str]:
+                         work_base: Path, parallel: int = 1) -> Tuple[Path, bool, str]:
         """Run Tensile on a single YAML and verify against baseline.
 
         Returns (yaml_path, passed, message)
         """
-        work_dir = work_base / f"work_{os.getpid()}_{yaml_path.stem}"
+        work_dir = Path(tempfile.mkdtemp(dir=work_base, prefix=f"work_{yaml_path.stem}_"))
 
         try:
-            work_dir.mkdir(parents=True, exist_ok=True)
-
             # Inherit current environment (including LD_LIBRARY_PATH, PYTHONNOUSERSITE, VIRTUAL_ENV)
             env = os.environ.copy()
+            if parallel > 1 and "PYTEST_XDIST_WORKER_COUNT" not in env:
+                env["PYTEST_XDIST_WORKER_COUNT"] = str(parallel)
 
             # Use the same Python executable that's running this script
             python_exe = sys.executable
@@ -903,7 +903,7 @@ class KernelCountValidator:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=parallel) as executor:
                     futures = {
                         executor.submit(
-                            self._run_single_yaml, yaml_path, arch, tensile_path, work_base
+                            self._run_single_yaml, yaml_path, arch, tensile_path, work_base, parallel
                         ): yaml_path
                         for yaml_path in valid_yamls
                     }
@@ -1071,6 +1071,7 @@ class KernelCountValidator:
                 f"export TENSILE=\"{tensile_path}\"",
                 f"export LOGS_DIR=\"{logs_dir}\"",
                 f"export ARCH=\"{arch}\"",
+                f"export PYTEST_XDIST_WORKER_COUNT=\"${{PYTEST_XDIST_WORKER_COUNT:-{parallel}}}\"",
                 "",
                 f"echo \"Running {len(valid_yamls)} YAML files with $PARALLEL_JOBS parallel jobs...\"",
                 "echo \"Logs will be saved to: $LOGS_DIR\"",
@@ -1112,7 +1113,7 @@ class KernelCountValidator:
                 "run_yaml() {",
                 "    local yaml_file=\"$1\"",
                 "    local log_name=\"$2\"",
-                "    local work_dir=\"/tmp/tensile_work/$(basename \"$yaml_file\" .yaml)\"",
+                "    local work_dir=\"/tmp/tensile_work/${log_name%.log}\"",
                 "    COUNT=$((COUNT + 1))",
                 "",
                 "    echo \"[$COUNT/$TOTAL_YAMLS] Running: $yaml_file -> $log_name\"",
