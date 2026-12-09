@@ -58,6 +58,13 @@ jobs:
             gtest: "fetched"
             fetch: "ON"
     steps:
+      # GNU nproc reports OMP_NUM_THREADS even when the runner has more CPUs.
+      - &linux_build_parallelism
+        name: Set build parallelism
+        run: |
+          workers=$(env -u OMP_NUM_THREADS nproc)
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$workers" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           sparse-checkout: |
@@ -106,9 +113,7 @@ jobs:
             "${python_options[@]}" "${gtest_options[@]}"
 
       - name: Build
-        run: |
-          cmake --build "${RUNNER_TEMP}/hostnumerics-build" \
-            --config Release --parallel "$(nproc)"
+        run: cmake --build "${RUNNER_TEMP}/hostnumerics-build" --config Release
 
       - name: Test
         if: matrix.testing == 'ON'
@@ -135,7 +140,7 @@ jobs:
             -DHOSTNUMERICS_SOURCE_DIR="${GITHUB_WORKSPACE}/shared/hostnumerics" \
             -DHOSTNUMERICS_ENABLE_FETCH=${{ matrix.fetch }} \
             -DCMAKE_PREFIX_PATH="${RUNNER_TEMP}/hostnumerics-install"
-          cmake --build "${RUNNER_TEMP}/hostnumerics-package-test" --parallel "$(nproc)"
+          cmake --build "${RUNNER_TEMP}/hostnumerics-package-test"
           cmake -S shared/hostnumerics/tests/package/core_only \
             -B "${RUNNER_TEMP}/hostnumerics-core-package-test" \
             -G Ninja \
@@ -143,7 +148,7 @@ jobs:
             -DHOSTNUMERICS_ENABLE_FETCH=${{ matrix.fetch }} \
             -DCMAKE_PREFIX_PATH="${RUNNER_TEMP}/hostnumerics-install" \
             -DCMAKE_DISABLE_FIND_PACKAGE_BLAS=TRUE
-          cmake --build "${RUNNER_TEMP}/hostnumerics-core-package-test" --parallel "$(nproc)"
+          cmake --build "${RUNNER_TEMP}/hostnumerics-core-package-test"
           "${RUNNER_TEMP}/hostnumerics-core-package-test/hostnumerics-core-package-test"
           ctest --test-dir "${RUNNER_TEMP}/hostnumerics-package-test" \
             --no-tests=error --output-on-failure
@@ -163,7 +168,7 @@ jobs:
             -DHOSTNUMERICS_SOURCE_DIR="${GITHUB_WORKSPACE}/shared/hostnumerics" \
             -DHOSTNUMERICS_ENABLE_FETCH=${{ matrix.fetch }} \
             -G Ninja
-          cmake --build "${RUNNER_TEMP}/hostnumerics-embedded-test" --parallel "$(nproc)"
+          cmake --build "${RUNNER_TEMP}/hostnumerics-embedded-test"
           ctest --test-dir "${RUNNER_TEMP}/hostnumerics-embedded-test" \
             --no-tests=error --output-on-failure
 
@@ -255,6 +260,8 @@ jobs:
       # Match the Clang and sanitizer runtime packages installed below.
       CXX: clang++-18
     steps:
+      - *linux_build_parallelism
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           sparse-checkout: |
@@ -286,7 +293,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
-          cmake --build "${RUNNER_TEMP}/hostnumerics-sanitizers" --parallel "$(nproc)"
+          cmake --build "${RUNNER_TEMP}/hostnumerics-sanitizers"
           # Python tests run below with the matching ASan runtime preloaded.
           ctest \
             --test-dir "${RUNNER_TEMP}/hostnumerics-sanitizers" \
@@ -316,6 +323,8 @@ jobs:
     env:
       CXX: clang++-18
     steps:
+      - *linux_build_parallelism
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           sparse-checkout: shared/hostnumerics
@@ -344,7 +353,7 @@ jobs:
             -DHOSTNUMERICS_BUILD_BLAS_BACKEND=ON \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-          cmake --build "${RUNNER_TEMP}/hostnumerics-clang-tidy" --parallel "$(nproc)"
+          cmake --build "${RUNNER_TEMP}/hostnumerics-clang-tidy"
 
       - name: Analyze HostNumerics sources, tests, and Python bindings
         run: |
@@ -352,4 +361,4 @@ jobs:
             -p "${RUNNER_TEMP}/hostnumerics-clang-tidy" \
             -clang-tidy-binary clang-tidy-18 \
             -config-file shared/hostnumerics/.clang-tidy \
-            -j "$(nproc)" '(^|/)shared/hostnumerics/'
+            -j "$CMAKE_BUILD_PARALLEL_LEVEL" '(^|/)shared/hostnumerics/'
