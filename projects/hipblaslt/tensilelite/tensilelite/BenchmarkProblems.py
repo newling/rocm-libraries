@@ -379,7 +379,13 @@ def _candidateSolutionStages(problemType, constantParams, permutations, assemble
         return deriveFork(candidate)
 
     forks = list(permutations)
-    category = "python_solgen_forked_solutions" if forks else ("python_solgen_custom_kernels" if customNames else None)
+    category = None
+    if forks and customNames:
+        category = "python_solution_generation"
+    elif forks:
+        category = "python_solgen_forked_solutions"
+    elif customNames:
+        category = "python_solgen_custom_kernels"
     raw = yield BuildStage(Phase.DERIVE, derive if customNames else deriveFork,
                            forks + list(customNames), batchLimit=32, timingCategory=category)
 

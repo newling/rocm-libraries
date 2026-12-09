@@ -1151,6 +1151,17 @@ def test_batched_phase_timings_record_once_per_phase_without_inflation(tmp_path,
     assert "python_write_solutions" not in recorded
 
 
+def test_mixed_candidates_report_only_the_shared_derivation_time(monkeypatch):
+    monkeypatch.setitem(BP.globalParameters, "TimingInstrumentation", True)
+    monkeypatch.setattr(Timing, "_timing_buffer", [])
+    monkeypatch.setattr(BP, "_generate_single_solution", lambda *a, **kw: None)
+    monkeypatch.setattr(BP, "_generateCustomKernelSolutions", lambda *a, **kw: [])
+    stages = BP._candidateSolutionStages({}, {}, [{}], None, DebugConfig(), {}, customNames=["ck"])
+
+    assert Build.runBuildStages([stages], 1)[0].result() == []
+    assert [name for name, _ in Timing._timing_buffer] == ["python_solution_generation"]
+
+
 def test_single_group_inline_write_keeps_unprefixed_main_tree_timings(tmp_path, stubbedStep):
     """Single-group batched build runs Phase.WRITE inline without benchmark_step.* prefix."""
     stubbedStep.setitem(BP.globalParameters, "TimingInstrumentation", True)
