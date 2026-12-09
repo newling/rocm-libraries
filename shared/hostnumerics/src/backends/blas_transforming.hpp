@@ -6,8 +6,10 @@
 #include <cblas.h>
 #include <complex>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -15,7 +17,7 @@
 #include <roc/hostnumerics/backends/blas.hpp>
 
 #include "blas_direct.hpp"
-#include "detail/reference_gemm.hpp"
+#include "detail/checked_arithmetic.hpp"
 #include "detail/tensor_conversion.hpp"
 #include "detail/threading.hpp"
 
@@ -67,34 +69,31 @@ Tensor materializeOperand(const Tensor& operand, const std::optional<ScalarType>
     using namespace detail;
     Tensor output = Tensor::allocateUninitialized(nativeScalarType<Accumulator>,
                                                   columnMajorLayout(operand.shape()));
-    if (!requiresInputQuantization(operand.type(), computeType, nativeScalarType<Accumulator>) &&
-        preQuantizationScales.empty() && !conjugate && mathMode == MathMode::Default) {
+    if (!conjugate &&
+        !requiresGemmOperandTransform(operand.type(), computeType, nativeScalarType<Accumulator>,
+                                      preQuantizationScales, mathMode)) {
         const TensorConversion conversion(operand, output, operationStoreOptions(output.type()));
         forEachParallelIndex(conversion.blockCount(), conversion.elementCount(),
                              conversion.canParallelize(), 500'000,
                              [&](size_t block) { conversion.copyBlock(block); });
         return output;
     }
-    const RuntimeMatrixReader<Accumulator> input(operand);
-    const RuntimeMatrixWriter<Accumulator> writer(output);
-    const RuntimeQuantizer<Accumulator> quantize(computeType);
-    const RuntimeMathFunction<Accumulator> operandMath = runtimeMathFunction<Accumulator>(mathMode);
-    std::vector<RuntimeMatrixReader<Accumulator>> scaleReaders;
-    scaleReaders.reserve(preQuantizationScales.size());
-    for (const Tensor& scale : preQuantizationScales)
-        scaleReaders.emplace_back(scale.broadcastTo(operand.shape()));
+    const GemmOperandReader<Accumulator> input(operand, computeType, preQuantizationScales,
+                                               conjugate, mathMode);
+    const auto values =
+        std::span(typedMutableData<Accumulator>(output, "staged operand"), output.elementCount());
     const size_t rows = operand.shape()[0];
     const size_t columns = operand.shape()[1];
-    const size_t elementCount = detail::saturatedProduct(rows, columns);
-    detail::forEachParallelIndex(
-        elementCount, elementCount, true, 500'000, [&](size_t linearIndex) {
-            const size_t column = linearIndex / rows;
-            const size_t row = linearIndex % rows;
-            Accumulator value = conjugateIfNeeded(input(row, column), conjugate);
-            for (const auto& scale : scaleReaders) value *= scale(row, column);
-            value = operandMath(quantize(value));
-            writer.store(row, column, value);
-        });
+    // Each block writes a contiguous part of one BLAS column. Tall columns can use several workers.
+    constexpr size_t rowsPerBlock = 4096;
+    const size_t rowBlocks = detail::ceilDivide(rows, rowsPerBlock);
+    forEachParallelIndex(rowBlocks * columns, values.size(), true, 500'000, [&](size_t block) {
+        const size_t column = block / rowBlocks;
+        const size_t row = (block % rowBlocks) * rowsPerBlock;
+        const size_t count = std::min(rowsPerBlock, rows - row);
+        input.loadBlock(row, column, count, 1, values.subspan(column * rows + row, count),
+                        std::multiplies<>{});
+    });
     return output;
 }
 
@@ -105,9 +104,9 @@ bool canUseBlasOperandWithoutMaterialization(const Tensor& operand,
                                              bool conjugate, MathMode mathMode, const char* name) {
     const bool requiresValueTransform =
         operand.type() != nativeScalarType<Accumulator> ||
-        detail::requiresInputQuantization(operand.type(), computeType,
-                                          nativeScalarType<Accumulator>) ||
-        !preQuantizationScales.empty() || mathMode != MathMode::Default;
+        detail::requiresGemmOperandTransform(operand.type(), computeType,
+                                             nativeScalarType<Accumulator>, preQuantizationScales,
+                                             mathMode);
     if (requiresValueTransform) return false;
     return static_cast<bool>(checkBlasLayout(operand, conjugate, name)) &&
            static_cast<bool>(checkTypedData<Accumulator>(operand, name));
@@ -245,9 +244,6 @@ GemmSupportInfo queryTransformingBlasGemmSupport(const GemmInvocation& problem) 
 }
 
 GemmExecutionInfo runTransformingBlasGemm(const GemmInvocation& problem) {
-    const GemmSupportInfo support = queryTransformingBlasGemmSupport(problem);
-    if (!support) throw std::runtime_error(support.reason);
-
     switch (problem.accumulatorType) {
         case ScalarType::Float32:
             return runTransforming<float>(problem);

@@ -18,7 +18,8 @@
 
 #include <roc/hostnumerics/backends/blas.hpp>
 
-#include "detail/reference_gemm.hpp"
+#include "detail/gemm_invocation.hpp"
+#include "detail/gemm_operand.hpp"
 
 namespace roc::hostnumerics {
 namespace {

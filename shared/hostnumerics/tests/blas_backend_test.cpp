@@ -258,6 +258,37 @@ void testPlainLowPrecisionMaterialization() {
 }
 }  // namespace
 
+TEST(BlasBackend, ScaledOperandsRoundAgainToTheirStorageType) {
+    using namespace roc::hostnumerics;
+    // Cross a materialization block in each column of A.
+    constexpr size_t rows = 4097;
+    std::vector<float> values(2 * rows);
+    for (size_t row = 0; row < rows; ++row) {
+        values[2 * row] = row % 2 == 0 ? 1.0f : 2.0f;
+        values[2 * row + 1] = row % 3 == 0 ? 4.0f : 8.0f;
+    }
+    const std::array<float, 4> bValues{0, 1, 2, 0};
+    const Tensor a = Tensor::copyValuesWithConversion(
+        ScalarType::Float16, Shape{rows, 2}, std::span<const float>(values), test::truncateAndWrap);
+    const Tensor b = Tensor::copyValuesWithConversion(
+        ScalarType::Float16, Shape{2, 2}, std::span<const float>(bValues), test::truncateAndWrap);
+    MatmulOptions options(ScalarType::Float32);
+    options.computeTypeA = options.computeTypeB = ScalarType::Float16;
+    // Scaling a power of two by 1 + 2^-11 rounds back to that power of two in Float16.
+    options.preQuantizationScalesA = {Tensor(1.0f + 0x1p-11f)};
+    options.preQuantizationScalesB = options.preQuantizationScalesA;
+    for (auto backend : {GemmBackend::Blas, GemmBackend::Blocked}) {
+        Tensor output(ScalarType::Float32, Shape{rows, 2});
+        const auto run = referenceGemmWithBlasBackend(GemmTestCase(a, b, output, options), backend);
+        ASSERT_EQ(run.backendUsed, backend);
+        for (size_t row = 0; row < rows; ++row) {
+            ASSERT_EQ(output.loadAs<float>({row, 0}, test::truncateAndWrap),
+                      2 * values[2 * row + 1]);
+            ASSERT_EQ(output.loadAs<float>({row, 1}, test::truncateAndWrap), values[2 * row]);
+        }
+    }
+}
+
 TEST(BlasBackend, Behavior) {
     using namespace roc::hostnumerics;
 

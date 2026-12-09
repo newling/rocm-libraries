@@ -105,6 +105,18 @@ void testRuntimeReferenceGemm() {
             "Empty matmul failed to use the supplied output layout.");
 
     const Tensor ordinary(ScalarType::Float32, Shape{1, 1});
+    const auto validateOptions = [&](const MatmulOptions& options) {
+        (void)matmul(ordinary, ordinary, ScalarType::Float32, options, std::nullopt,
+                     GemmBackend::Blocked);
+    };
+    MatmulOptions invalidMath(ScalarType::Float32);
+    invalidMath.mathMode = static_cast<MathMode>(-1);
+    requireError([&] { validateOptions(invalidMath); },
+                 "GEMM accepted an unknown operand math mode.");
+    MatmulOptions invalidRounding(ScalarType::Float16);
+    invalidRounding.accumulationRounding = static_cast<AccumulationRounding>(-1);
+    requireError([&] { validateOptions(invalidRounding); },
+                 "GEMM accepted an unknown accumulation rounding mode.");
     for (ScalarType type :
          {ScalarType::E4M3, ScalarType::E5M3, ScalarType::E8M0, ScalarType::E8M0Zero}) {
         const Tensor unsupported(type, Shape{1, 1});

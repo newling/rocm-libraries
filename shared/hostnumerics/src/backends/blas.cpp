@@ -19,19 +19,7 @@ void matmulIntoWithBlasBackend(const Tensor& a, const Tensor& b, Tensor output,
 
 Tensor matmulWithBlasBackend(const Tensor& a, const Tensor& b, ScalarType outputType,
                              const MatmulOptions& options, std::optional<Layout> outputLayout) {
-    detail::requireRank(a.shape(), 2, "matmul", "A");
-    detail::requireRank(b.shape(), 2, "matmul", "B");
-    if (a.shape()[1] != b.shape()[0])
-        throw std::runtime_error("matmul reduction dimension mismatch.");
-    const Shape outputShape{a.shape()[0], b.shape()[1]};
-    const bool useDefaultLayout = !outputLayout.has_value();
-    const Layout layout =
-        outputLayout ? *outputLayout : Layout::contiguousLastDimensionFastest(outputShape);
-    if (layout.shape() != outputShape)
-        throw std::runtime_error("matmul output layout shape mismatch.");
-    Tensor output = useDefaultLayout && !scalarTypeInfo(outputType).isPacked()
-                        ? Tensor::allocateUninitialized(outputType, layout)
-                        : Tensor(outputType, layout);
+    Tensor output = detail::allocateMatmulOutput(a, b, outputType, outputLayout);
     matmulIntoWithBlasBackend(a, b, output, options, IndexRange::all(output.elementCount()),
                               Permutation::identity(output.shape().rank()));
     return output;

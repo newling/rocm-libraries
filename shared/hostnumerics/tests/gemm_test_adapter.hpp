@@ -4,7 +4,6 @@
 #pragma once
 
 #include "../src/detail/gemm_invocation.hpp"
-#include "../src/detail/reference_gemm.hpp"
 
 namespace roc::hostnumerics {
 using GemmTestOptions = MatmulOptions;

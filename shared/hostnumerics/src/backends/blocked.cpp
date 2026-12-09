@@ -11,8 +11,9 @@
 #include <type_traits>
 #include <vector>
 
-#include "detail/blocked_gemm.hpp"
-#include "detail/reference_gemm.hpp"
+#include "detail/checked_arithmetic.hpp"
+#include "detail/gemm_invocation.hpp"
+#include "detail/gemm_operand.hpp"
 #include "detail/threading.hpp"
 
 namespace roc::hostnumerics {
@@ -28,7 +29,6 @@ struct SelectedOutputLocation {
     size_t blockRow;
     size_t blockColumn;
     size_t localIndex;
-    size_t selectedIndex;
 };
 
 struct PlannedOutputBlock {
@@ -43,11 +43,30 @@ struct SelectedOutputBlockPlan {
     std::vector<SelectedOutputLocation> locations;
 };
 
+template <typename Accumulator>
+class BlockScaleReader {
+   public:
+    explicit BlockScaleReader(const MatmulBlockScale& scale)
+        : m_scales(scale.scales), m_blockSize(scale.blockSize) {}
+
+    size_t remainingInBlock(size_t reduction) const {
+        return m_blockSize - reduction % m_blockSize;
+    }
+
+    Accumulator operator()(size_t free, size_t reduction) const {
+        return m_scales(free, reduction / m_blockSize);
+    }
+
+   private:
+    detail::RuntimeMatrixReader<Accumulator> m_scales;
+    size_t m_blockSize;
+};
+
 SelectedOutputBlockPlan planSelectedOutputBlocks(const GemmInvocation& invocation,
                                                  const Shape& outputShape) {
-    std::vector<SelectedOutputLocation> locations;
+    SelectedOutputBlockPlan plan;
+    auto& locations = plan.locations;
     locations.reserve(invocation.indicesCount);
-    size_t selectedIndex = 0;
     forEachBoundCoordinate(
         outputShape, invocation, [&](size_t, std::span<const size_t> coordinates) {
             const size_t row = coordinates[0];
@@ -57,11 +76,10 @@ SelectedOutputBlockPlan planSelectedOutputBlocks(const GemmInvocation& invocatio
                 .blockColumn = column / outputBlockColumns,
                 .localIndex =
                     (row % outputBlockRows) * outputBlockColumns + column % outputBlockColumns,
-                .selectedIndex = selectedIndex++,
             });
         });
 
-    // Group unique requests in the same block-major, row-major order as the full path.
+    // A bound range or set has unique coordinates. Group them by output tile.
     std::sort(locations.begin(), locations.end(),
               [](const SelectedOutputLocation& left, const SelectedOutputLocation& right) {
                   if (left.blockRow != right.blockRow) return left.blockRow < right.blockRow;
@@ -69,18 +87,8 @@ SelectedOutputBlockPlan planSelectedOutputBlocks(const GemmInvocation& invocatio
                       return left.blockColumn < right.blockColumn;
                   return left.localIndex < right.localIndex;
               });
-    locations.erase(
-        std::unique(locations.begin(), locations.end(),
-                    [](const SelectedOutputLocation& left, const SelectedOutputLocation& right) {
-                        return left.blockRow == right.blockRow &&
-                               left.blockColumn == right.blockColumn &&
-                               left.localIndex == right.localIndex;
-                    }),
-        locations.end());
-
-    SelectedOutputBlockPlan plan;
-    plan.locations.reserve(locations.size());
-    for (const SelectedOutputLocation& location : locations) {
+    for (size_t index = 0; index < locations.size(); ++index) {
+        const SelectedOutputLocation& location = locations[index];
         const size_t rowBase = location.blockRow * outputBlockRows;
         const size_t columnBase = location.blockColumn * outputBlockColumns;
         if (plan.blocks.empty() || plan.blocks.back().rowBase != rowBase ||
@@ -88,32 +96,17 @@ SelectedOutputBlockPlan planSelectedOutputBlocks(const GemmInvocation& invocatio
             plan.blocks.push_back({
                 .rowBase = rowBase,
                 .columnBase = columnBase,
-                .firstSelectedOutput = plan.locations.size(),
+                .firstSelectedOutput = index,
                 .selectedOutputCount = 0,
             });
         }
-        plan.locations.push_back(location);
         ++plan.blocks.back().selectedOutputCount;
     }
     return plan;
 }
 
-void validateBlocked(const GemmInvocation& problem) {
-    validateRuntimeGemm(problem);
-}
-
 template <typename Accumulator, bool QuantizeAccumulator>
-detail::RuntimeGemmArithmetic<Accumulator> makeArithmetic(const GemmInvocation& problem) {
-    if constexpr (QuantizeAccumulator)
-        return detail::RuntimeGemmArithmetic<Accumulator>(
-            problem, detail::gemmAccumulatorQuantizer<Accumulator>(problem));
-    else
-        return detail::RuntimeGemmArithmetic<Accumulator>(problem,
-                                                          detail::RuntimeQuantizer<Accumulator>{});
-}
-
-template <typename Accumulator, bool QuantizeAccumulator>
-GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutput = nullptr) {
+GemmExecutionInfo runBlocked(const GemmInvocation& problem) {
     using namespace detail;
     constexpr bool needsExplicitArithmetic =
         QuantizeAccumulator || (std::is_integral_v<Accumulator> && std::is_signed_v<Accumulator>);
@@ -124,82 +117,45 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
     const size_t outputElementsWritten = problem.indicesCount;
     size_t outputElementsCovered = 0;
     std::optional<SelectedOutputBlockPlan> selectedPlan;
-    if (!(problem.indicesCount == problem.d.elementCount())) {
+    const bool fullOutput = problem.indicesCount == problem.d.elementCount();
+    if (!fullOutput) {
         selectedPlan = planSelectedOutputBlocks(problem, problem.d.shape());
         for (const PlannedOutputBlock& block : selectedPlan->blocks)
             outputElementsCovered += std::min(outputBlockRows, m - block.rowBase) *
                                      std::min(outputBlockColumns, n - block.columnBase);
     }
 
-    const RuntimeMatrixReader<Accumulator> a(problem.a);
-    const RuntimeMatrixReader<Accumulator> b(problem.b);
-    const RuntimeMatrixBlockReader<Accumulator> aBlockReader(problem.a);
-    const RuntimeMatrixBlockReader<Accumulator> bBlockReader(problem.b);
-    const RuntimeQuantizer<Accumulator> quantizeA(problem.computeTypeA);
-    const RuntimeQuantizer<Accumulator> quantizeB(problem.computeTypeB);
-    const RuntimeGemmArithmetic<Accumulator> arithmetic =
-        makeArithmetic<Accumulator, QuantizeAccumulator>(problem);
+    const GemmOperandReader<Accumulator> a(problem.a, problem.computeTypeA,
+                                           problem.preQuantizationScalesA, problem.conjugateA,
+                                           problem.mathMode);
+    const GemmOperandReader<Accumulator> b(problem.b, problem.computeTypeB,
+                                           problem.preQuantizationScalesB, problem.conjugateB,
+                                           problem.mathMode);
+    const RuntimeQuantizer<Accumulator> roundAccumulator(
+        QuantizeAccumulator ? std::optional{problem.accumulatorType} : std::nullopt);
     const auto multiply = [&](Accumulator left, Accumulator right) {
-        if constexpr (needsExplicitArithmetic)
-            return arithmetic.multiply(left, right);
-        else
-            return left * right;
+        if constexpr (QuantizeAccumulator) return roundAccumulator(wrappingMultiply(left, right));
+        return wrappingMultiply(left, right);
     };
     const auto add = [&](Accumulator left, Accumulator right) {
-        if constexpr (needsExplicitArithmetic)
-            return arithmetic.add(left, right);
-        else
-            return left + right;
+        if constexpr (QuantizeAccumulator) return roundAccumulator(wrappingAdd(left, right));
+        return wrappingAdd(left, right);
     };
     const RuntimeMatrixWriter<Accumulator> output(problem.d);
-    std::optional<RuntimeMatrixWriter<Accumulator>> selectedOutputWriter;
-    if (selectedOutput != nullptr) selectedOutputWriter.emplace(*selectedOutput);
-    const RuntimeMathFunction<Accumulator> operandMath =
-        runtimeMathFunction<Accumulator>(problem.mathMode);
-    std::vector<RuntimeMatrixReader<Accumulator>> preScalesA;
-    std::vector<RuntimeMatrixReader<Accumulator>> preScalesB;
-    std::optional<RuntimeMatrixReader<Accumulator>> blockScaleA;
-    std::optional<RuntimeMatrixReader<Accumulator>> blockScaleB;
-    preScalesA.reserve(problem.preQuantizationScalesA.size());
-    for (const Tensor& scale : problem.preQuantizationScalesA)
-        preScalesA.emplace_back(scale.broadcastTo(problem.a.shape()));
-    preScalesB.reserve(problem.preQuantizationScalesB.size());
-    for (const Tensor& scale : problem.preQuantizationScalesB)
-        preScalesB.emplace_back(scale.broadcastTo(problem.b.shape()));
-    if (problem.blockScaleA) blockScaleA.emplace(problem.blockScaleA->scales);
-    if (problem.blockScaleB) blockScaleB.emplace(problem.blockScaleB->scales);
+    std::optional<BlockScaleReader<Accumulator>> blockScaleA;
+    std::optional<BlockScaleReader<Accumulator>> blockScaleB;
+    if (problem.blockScaleA) blockScaleA.emplace(*problem.blockScaleA);
+    if (problem.blockScaleB) blockScaleB.emplace(*problem.blockScaleB);
 
     const bool hasBlockScale = blockScaleA.has_value() || blockScaleB.has_value();
-    const bool loadAWithoutTransforms =
-        !problem.conjugateA && preScalesA.empty() &&
-        !requiresInputQuantization(problem.a.type(), problem.computeTypeA,
-                                   nativeScalarType<Accumulator>) &&
-        problem.mathMode == MathMode::Default;
-    const bool loadBWithoutTransforms =
-        !problem.conjugateB && preScalesB.empty() &&
-        !requiresInputQuantization(problem.b.type(), problem.computeTypeB,
-                                   nativeScalarType<Accumulator>) &&
-        problem.mathMode == MathMode::Default;
-
-    const auto loadA = [&](size_t row, size_t reduction) {
-        Accumulator value = conjugateIfNeeded(a(row, reduction), problem.conjugateA);
-        for (const auto& scale : preScalesA) {
-            if constexpr (needsExplicitArithmetic)
-                value = multiply(value, scale(row, reduction));
-            else
-                value *= scale(row, reduction);
+    const auto forEachScaleSegment = [&](auto&& visit) {
+        for (size_t begin = 0; begin < k;) {
+            size_t length = k - begin;
+            if (blockScaleA) length = std::min(length, blockScaleA->remainingInBlock(begin));
+            if (blockScaleB) length = std::min(length, blockScaleB->remainingInBlock(begin));
+            visit(begin, begin + length);
+            begin += length;
         }
-        return operandMath(quantizeA(value));
-    };
-    const auto loadB = [&](size_t reduction, size_t column) {
-        Accumulator value = conjugateIfNeeded(b(reduction, column), problem.conjugateB);
-        for (const auto& scale : preScalesB) {
-            if constexpr (needsExplicitArithmetic)
-                value = multiply(value, scale(reduction, column));
-            else
-                value *= scale(reduction, column);
-        }
-        return operandMath(quantizeB(value));
     };
 
     const auto executeSelectedOutput = [&](const SelectedOutputLocation& selected) {
@@ -219,16 +175,8 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
                     std::min(selectedReductionBlockElements, reductionEnd - reductionBase);
                 const std::span<Accumulator> aBlock(aValues.data(), reductions);
                 const std::span<Accumulator> bBlock(bValues.data(), reductions);
-                if (loadAWithoutTransforms)
-                    aBlockReader.load(row, reductionBase, 1, reductions, aBlock);
-                else
-                    for (size_t reduction = 0; reduction < reductions; ++reduction)
-                        aBlock[reduction] = loadA(row, reductionBase + reduction);
-                if (loadBWithoutTransforms)
-                    bBlockReader.load(reductionBase, column, reductions, 1, bBlock);
-                else
-                    for (size_t reduction = 0; reduction < reductions; ++reduction)
-                        bBlock[reduction] = loadB(reductionBase + reduction, column);
+                a.loadBlock(row, reductionBase, 1, reductions, aBlock, multiply);
+                b.loadBlock(reductionBase, column, reductions, 1, bBlock, multiply);
 
                 for (size_t reduction = 0; reduction < reductions; ++reduction) {
                     const Accumulator product = multiply(aBlock[reduction], bBlock[reduction]);
@@ -240,38 +188,18 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
         if (!hasBlockScale) {
             accumulateRange(accumulator, 0, k);
         } else {
-            for (size_t reductionBase = 0; reductionBase < k;) {
-                const size_t remainingA = blockScaleA
-                                              ? problem.blockScaleA->blockSize -
-                                                    reductionBase % problem.blockScaleA->blockSize
-                                              : k - reductionBase;
-                const size_t remainingB = blockScaleB
-                                              ? problem.blockScaleB->blockSize -
-                                                    reductionBase % problem.blockScaleB->blockSize
-                                              : k - reductionBase;
-                const size_t reductionEnd =
-                    reductionBase + std::min({k - reductionBase, remainingA, remainingB});
+            forEachScaleSegment([&](size_t begin, size_t end) {
                 Accumulator partial = Accumulator(0);
-                accumulateRange(partial, reductionBase, reductionEnd);
+                accumulateRange(partial, begin, end);
 
                 Accumulator scale = Accumulator(1);
-                if (blockScaleA)
-                    scale = multiply(
-                        scale,
-                        (*blockScaleA)(row, (reductionEnd - 1) / problem.blockScaleA->blockSize));
-                if (blockScaleB)
-                    scale =
-                        multiply(scale, (*blockScaleB)(column, (reductionEnd - 1) /
-                                                                   problem.blockScaleB->blockSize));
+                if (blockScaleA) scale = multiply(scale, (*blockScaleA)(row, begin));
+                if (blockScaleB) scale = multiply(scale, (*blockScaleB)(column, begin));
                 accumulator = add(accumulator, multiply(partial, scale));
-                reductionBase = reductionEnd;
-            }
+            });
         }
 
-        if (selectedOutputWriter)
-            selectedOutputWriter->store(0, selected.selectedIndex, accumulator);
-        else
-            output.store(row, column, accumulator);
+        output.store(row, column, accumulator);
     };
 
     const auto executeBlock = [&](size_t rowBase, size_t columnBase, bool storeAllOutputs,
@@ -295,24 +223,8 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
 
         const auto accumulateTile = [&](std::span<Accumulator> destination, size_t reductionBase,
                                         size_t reductions) {
-            if (loadAWithoutTransforms) {
-                aBlockReader.load(rowBase, reductionBase, rows, reductions, aBlock);
-            } else {
-                for (size_t row = 0; row < rows; ++row) {
-                    for (size_t reduction = 0; reduction < reductions; ++reduction)
-                        aBlock[row * reductions + reduction] =
-                            loadA(rowBase + row, reductionBase + reduction);
-                }
-            }
-            if (loadBWithoutTransforms) {
-                bBlockReader.load(reductionBase, columnBase, reductions, columns, bBlock);
-            } else {
-                for (size_t reduction = 0; reduction < reductions; ++reduction) {
-                    for (size_t column = 0; column < columns; ++column)
-                        bBlock[reduction * columns + column] =
-                            loadB(reductionBase + reduction, columnBase + column);
-                }
-            }
+            a.loadBlock(rowBase, reductionBase, rows, reductions, aBlock, multiply);
+            b.loadBlock(reductionBase, columnBase, reductions, columns, bBlock, multiply);
 
             for (size_t row = 0; row < rows; ++row) {
                 for (size_t reduction = 0; reduction < reductions; ++reduction) {
@@ -337,45 +249,20 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
                 accumulateTile(accumulator, reductionBase, reductions);
             }
         } else {
-            for (size_t reductionBase = 0; reductionBase < k;) {
-                size_t reductions = std::min(reductionBlockElements, k - reductionBase);
-                if (blockScaleA)
-                    reductions =
-                        std::min(reductions, problem.blockScaleA->blockSize -
-                                                 reductionBase % problem.blockScaleA->blockSize);
-                if (blockScaleB)
-                    reductions =
-                        std::min(reductions, problem.blockScaleB->blockSize -
-                                                 reductionBase % problem.blockScaleB->blockSize);
-                const bool startsScaleSegment =
-                    reductionBase == 0 ||
-                    (blockScaleA && reductionBase % problem.blockScaleA->blockSize == 0) ||
-                    (blockScaleB && reductionBase % problem.blockScaleB->blockSize == 0);
-                if (startsScaleSegment) std::fill(partial.begin(), partial.end(), Accumulator(0));
-                accumulateTile(partial, reductionBase, reductions);
-
-                const size_t reductionEnd = reductionBase + reductions;
-                const bool endsScaleSegment =
-                    reductionEnd == k ||
-                    (blockScaleA && reductionEnd % problem.blockScaleA->blockSize == 0) ||
-                    (blockScaleB && reductionEnd % problem.blockScaleB->blockSize == 0);
-                if (!endsScaleSegment) {
-                    reductionBase = reductionEnd;
-                    continue;
+            forEachScaleSegment([&](size_t begin, size_t end) {
+                std::fill(partial.begin(), partial.end(), Accumulator(0));
+                for (size_t reduction = begin; reduction < end;) {
+                    const size_t count = std::min(reductionBlockElements, end - reduction);
+                    accumulateTile(partial, reduction, count);
+                    reduction += count;
                 }
                 std::array<Accumulator, outputBlockColumns> bScales;
                 for (size_t column = 0; column < columns; ++column)
                     bScales[column] =
-                        blockScaleB
-                            ? (*blockScaleB)(columnBase + column,
-                                             (reductionEnd - 1) / problem.blockScaleB->blockSize)
-                            : Accumulator(1);
+                        blockScaleB ? (*blockScaleB)(columnBase + column, begin) : Accumulator(1);
                 for (size_t row = 0; row < rows; ++row) {
                     const Accumulator aScale =
-                        blockScaleA
-                            ? (*blockScaleA)(rowBase + row,
-                                             (reductionEnd - 1) / problem.blockScaleA->blockSize)
-                            : Accumulator(1);
+                        blockScaleA ? (*blockScaleA)(rowBase + row, begin) : Accumulator(1);
                     for (size_t column = 0; column < columns; ++column) {
                         if constexpr (needsExplicitArithmetic) {
                             const Accumulator scale = multiply(aScale, bScales[column]);
@@ -389,8 +276,7 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
                         }
                     }
                 }
-                reductionBase = reductionEnd;
-            }
+            });
         }
 
         if (storeAllOutputs) {
@@ -405,20 +291,16 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
                 const size_t row = selected.localIndex / outputBlockColumns;
                 const size_t column = selected.localIndex % outputBlockColumns;
                 const Accumulator value = accumulator[row * columns + column];
-                if (selectedOutputWriter)
-                    selectedOutputWriter->store(0, selected.selectedIndex, value);
-                else
-                    output.store(rowBase + row, columnBase + column, value);
+                output.store(rowBase + row, columnBase + column, value);
             }
         }
-        return rows * columns;
     };
 
-    const bool parallelOutput = detail::canParallelizeGemmOutput(problem);
+    const bool parallelOutput = detail::hasProvablyIndependentElements(problem.d);
     const size_t reductionWork = k;
-    if ((problem.indicesCount == problem.d.elementCount())) {
-        const size_t rowBlockCount = (m + outputBlockRows - 1) / outputBlockRows;
-        const size_t columnBlockCount = (n + outputBlockColumns - 1) / outputBlockColumns;
+    if (fullOutput) {
+        const size_t rowBlockCount = detail::ceilDivide(m, outputBlockRows);
+        const size_t columnBlockCount = detail::ceilDivide(n, outputBlockColumns);
         const size_t blockCount = rowBlockCount * columnBlockCount;
         outputElementsCovered = m * n;
         detail::forEachParallelIndex(
@@ -426,7 +308,7 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
             parallelOutput, 1'000'000, [&](size_t block) {
                 const size_t rowBase = (block / columnBlockCount) * outputBlockRows;
                 const size_t columnBase = (block % columnBlockCount) * outputBlockColumns;
-                (void)executeBlock(rowBase, columnBase, true, {});
+                executeBlock(rowBase, columnBase, true, {});
             });
     } else {
         const std::span<const SelectedOutputLocation> selectedOutputs(selectedPlan->locations);
@@ -456,9 +338,9 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
                 selectedPlan->blocks.size(), blockedWork, parallelOutput, 1'000'000,
                 [&](size_t index) {
                     const PlannedOutputBlock& block = selectedPlan->blocks[index];
-                    (void)executeBlock(block.rowBase, block.columnBase, false,
-                                       selectedOutputs.subspan(block.firstSelectedOutput,
-                                                               block.selectedOutputCount));
+                    executeBlock(block.rowBase, block.columnBase, false,
+                                 selectedOutputs.subspan(block.firstSelectedOutput,
+                                                         block.selectedOutputCount));
                 });
         }
     }
@@ -472,12 +354,8 @@ GemmExecutionInfo runBlocked(const GemmInvocation& problem, Tensor* selectedOutp
 }
 }  // namespace
 
-GemmSupportInfo detail::queryBlockedGemmSupport(const GemmInvocation& problem) {
-    return checkRuntimeGemm(problem);
-}
-
-GemmExecutionInfo detail::runBlockedGemm(const GemmInvocation& problem) {
-    const GemmSupportInfo support = queryBlockedGemmSupport(problem);
+GemmExecutionInfo detail::executeGemm(const GemmInvocation& problem, GemmBackend backend) {
+    const GemmSupportInfo support = queryGemmSupport(problem, backend);
     if (!support) throw std::runtime_error(support.reason);
     switch (problem.accumulatorType) {
         case ScalarType::Float16:
@@ -500,34 +378,4 @@ GemmExecutionInfo detail::runBlockedGemm(const GemmInvocation& problem) {
     }
 }
 
-GemmExecutionInfo detail::runBlockedGemmToSelectedOutput(const GemmInvocation& problem,
-                                                         Tensor& selectedOutput) {
-    validateBlocked(problem);
-    if ((problem.indicesCount == problem.d.elementCount()))
-        throw std::runtime_error("Streaming blocked GEMM requires a partial selection.");
-    const size_t selectedCount = problem.indicesCount;
-    if (selectedOutput.type() != problem.d.type() ||
-        selectedOutput.shape() != Shape{1, selectedCount})
-        throw std::runtime_error("Streaming blocked GEMM output shape or type mismatch.");
-
-    switch (problem.accumulatorType) {
-        case ScalarType::Float16:
-        case ScalarType::BFloat16:
-            if (problem.accumulationRounding == AccumulationRounding::FullPrecision)
-                return runBlocked<float, false>(problem, &selectedOutput);
-            return runBlocked<float, true>(problem, &selectedOutput);
-        case ScalarType::Float32:
-            return runBlocked<float, false>(problem, &selectedOutput);
-        case ScalarType::Float64:
-            return runBlocked<double, false>(problem, &selectedOutput);
-        case ScalarType::Int32:
-            return runBlocked<int32_t, false>(problem, &selectedOutput);
-        case ScalarType::ComplexFloat32:
-            return runBlocked<std::complex<float>, false>(problem, &selectedOutput);
-        case ScalarType::ComplexFloat64:
-            return runBlocked<std::complex<double>, false>(problem, &selectedOutput);
-        default:
-            throw std::runtime_error("Blocked backend accumulator type is unsupported.");
-    }
-}
 }  // namespace roc::hostnumerics

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -25,33 +24,6 @@
 #include "runtime_tensor_io.hpp"
 
 namespace roc::hostnumerics::detail {
-inline float quantizeXFloat32(float value) {
-    uint32_t bits = std::bit_cast<uint32_t>(value);
-    bits &= 0xffffe000U;
-    return std::bit_cast<float>(bits);
-}
-
-template <typename Accumulator>
-using RuntimeMathFunction = Accumulator (*)(Accumulator);
-
-template <typename Accumulator>
-Accumulator identityMath(Accumulator value) {
-    return value;
-}
-
-inline float xfloat32Math(float value) {
-    return quantizeXFloat32(value);
-}
-
-template <typename Accumulator>
-RuntimeMathFunction<Accumulator> runtimeMathFunction(MathMode mode) {
-    if (mode == MathMode::Default) return &identityMath<Accumulator>;
-    if constexpr (std::is_same_v<Accumulator, float>) {
-        if (mode == MathMode::XFloat32) return &xfloat32Math;
-    }
-    throw std::runtime_error("XFloat32 math mode requires a Float32 accumulator.");
-}
-
 template <typename Accumulator>
 Accumulator checkedRuntimeScalar(auto value, const char* name) {
     using Source = decltype(value);

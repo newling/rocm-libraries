@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <new>
 
-#include "../src/detail/blocked_gemm.hpp"
+#include "../src/detail/gemm_invocation.hpp"
 #ifdef HOSTNUMERICS_TEST_BLAS
 #include "../src/backends/blas_transforming.hpp"
 #endif
@@ -66,8 +66,6 @@ TEST(GemmResourceFailure, ValidationFailurePropagatesInsteadOfBecomingUnsupporte
     EXPECT_TRUE(detail::queryGemmSupport(request, GemmBackend::Blocked));
     EXPECT_THROW(withAllocationFailure(
                      [&] { (void)detail::queryGemmSupport(request, GemmBackend::Blocked); }),
-                 std::bad_alloc);
-    EXPECT_THROW(withAllocationFailure([&] { (void)detail::queryBlockedGemmSupport(request); }),
                  std::bad_alloc);
     EXPECT_THROW(
         withAllocationFailure([&] { (void)detail::executeGemm(request, GemmBackend::Blocked); }),

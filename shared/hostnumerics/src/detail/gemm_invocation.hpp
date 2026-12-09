@@ -55,6 +55,9 @@ struct GemmExecutionInfo {
     size_t outputElementsCovered = 0;
 };
 
+Tensor allocateMatmulOutput(const Tensor& a, const Tensor& b, ScalarType outputType,
+                            const std::optional<Layout>& outputLayout);
+GemmSupportInfo checkRuntimeGemm(const GemmInvocation& invocation);
 GemmSupportInfo queryGemmSupport(const GemmInvocation& invocation, GemmBackend backend);
 GemmExecutionInfo executeGemm(const GemmInvocation& invocation, GemmBackend backend);
 GemmSupportInfo queryBlasGemmSupport(const GemmInvocation& invocation, GemmBackend backend);
