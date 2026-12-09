@@ -669,7 +669,7 @@ class KernelCountValidator:
         log_files = list(logs_dir.glob("*.log"))
         if not log_files:
             print(f"No .log files found in {logs_dir}")
-            return True
+            return False
 
         print(f"Verifying {len(log_files)} log files against baseline...")
         print()
@@ -771,13 +771,13 @@ class KernelCountValidator:
 
             output = result.stdout + result.stderr
 
+            if result.returncode != 0:
+                return yaml_path, False, f"[FAIL] Tensile failed (rc={result.returncode})"
+
             # Parse and verify
             counts = self.parse_actual_counts_from_log(output)
             if not counts:
-                # Debug: show why no counts
-                if result.returncode != 0:
-                    return yaml_path, True, f"[SKIP] Tensile failed (rc={result.returncode})"
-                return yaml_path, True, f"[SKIP] No solution counts in output"
+                return yaml_path, False, "[FAIL] No solution counts in output"
 
             # Find baseline
             rel_key = self._find_baseline_key(yaml_path)
@@ -880,7 +880,7 @@ class KernelCountValidator:
 
         if not valid_yamls:
             print(f"No valid {arch} YAML files found in {yaml_dir}")
-            return True
+            return False
 
         print(f"Running kernel count verification on {len(valid_yamls)} YAML files...")
         print(f"  Architecture: {arch}")
