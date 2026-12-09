@@ -1,12 +1,9 @@
 // Copyright Advanced Micro Devices, Inc., or its affiliates.
 // SPDX-License-Identifier: MIT
 
-#include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <iomanip>
 #include <limits>
 #include <optional>
@@ -14,16 +11,17 @@
 #include <span>
 #include <sstream>
 #include <stdexcept>
-#include <type_traits>
+#include <string>
 #include <utility>
 #include <vector>
+
+#include <roc/hostnumerics/comparison.hpp>
 
 #include "detail/comparison_accumulator.hpp"
 #include "detail/comparison_common.hpp"
 #include "detail/comparison_fast_path.hpp"
-#include "detail/comparison_iteration.hpp"
+#include "detail/comparison_value.hpp"
 #include "detail/index_iteration.hpp"
-#include "detail/layout_analysis.hpp"
 #include "detail/threading.hpp"
 
 namespace roc::hostnumerics {
@@ -183,10 +181,8 @@ static ComparisonReport compareBound(const Tensor& observed, const Tensor& expec
         ComparisonReport result;
         result.allCloseEvaluated = true;
         result.compared = options.indicesCount;
-        result.mismatches = visitScalarType(observed.type(), [&]<typename Tag>() {
-            return detail::countAllCloseMismatches<Tag>(observed, expected, options,
-                                                        detail::MismatchCount::All);
-        });
+        result.mismatches = detail::countAllCloseMismatches(observed, expected, options,
+                                                            detail::MismatchCount::All);
         result.allClosePassed = result.mismatches == 0;
         const bool needsSamples = options.maxReportedMismatches != 0 &&
                                   (options.reportMatchingElements || result.mismatches != 0);
@@ -398,10 +394,8 @@ static std::optional<ComparisonTolerance> findTolerance(
         return ComparisonTolerance{absoluteCandidates.front(), relativeCandidates.front()};
     const auto passesCandidate = [&] {
         if (!onlyAllClose) return compareBound(observed, expected, invocation).passed();
-        return visitScalarType(observed.type(), [&]<typename Tag>() {
-            return detail::countAllCloseMismatches<Tag>(observed, expected, invocation,
-                                                        detail::MismatchCount::Any) == 0;
-        });
+        return detail::countAllCloseMismatches(observed, expected, invocation,
+                                               detail::MismatchCount::Any) == 0;
     };
     for (double absolute : absoluteCandidates) {
         for (double relative : relativeCandidates) {
@@ -427,125 +421,5 @@ std::optional<ComparisonTolerance> findAllCloseTolerance(
     const std::set<size_t>& indices, const Permutation& order) {
     return findTolerance(observed, expected, absoluteCandidates, relativeCandidates, options,
                          indices, order);
-}
-
-namespace {
-void validateSentinelInput(ScalarType type, std::span<const std::byte> storage, size_t firstElement,
-                           size_t elementCount,
-                           std::optional<std::span<const std::byte>> encoding) {
-    detail::validateSentinelRange(type, storage, firstElement, elementCount);
-    if (encoding && encoding->size() != (scalarTypeInfo(type).storageBits + 7u) / 8u)
-        throw std::runtime_error("Sentinel encoding must contain one scalar.");
-}
-
-template <typename VisitIndices>
-SentinelReport scanSentinels(ScalarType type, std::span<const std::byte> storage,
-                             SentinelRegion region, size_t maxReported, size_t maxElements,
-                             std::optional<std::span<const std::byte>> encoding,
-                             VisitIndices&& visitIndices) {
-    SentinelReport report;
-    report.reportedMismatches.reserve(std::min(maxReported, maxElements));
-    const auto recordMismatch = [&](size_t index, auto sample) {
-        ++report.mismatches;
-        if (report.reportedMismatches.size() < maxReported)
-            report.reportedMismatches.push_back({region, index, sample()});
-    };
-    if (!encoding) {
-        visitScalarType(type, [&]<typename Tag>() {
-            report.checked = visitIndices([&](size_t index) {
-                const auto observed =
-                    detail::loadComparisonScalar<Tag>(storage, static_cast<ptrdiff_t>(index));
-                if (!detail::isUnwrittenSentinelValue<Tag>(observed))
-                    recordMismatch(index, [&] { return detail::typedComparisonValue(observed); });
-            });
-        });
-        return report;
-    }
-
-    const auto read = visitScalarType(
-        type, []<typename Tag>() { return &detail::loadComparisonValueKnown<Tag>; });
-    const auto scan = [&](auto matches) {
-        report.checked = visitIndices([&](size_t index) {
-            if (!matches(index))
-                recordMismatch(index, [&] { return read(storage, static_cast<ptrdiff_t>(index)); });
-        });
-    };
-    const auto bits = scalarTypeInfo(type).storageBits;
-    if (bits < 8) {
-        const auto expected = std::to_integer<unsigned>(encoding->front()) & ((1u << bits) - 1);
-        scan([&](size_t index) {
-            return detail::readPackedCode(storage, index * bits, bits) == expected;
-        });
-    } else if (bits == 8) {
-        const auto expected = encoding->front();
-        scan([&](size_t index) { return storage[index] == expected; });
-    } else {
-        const auto expected = *encoding;
-        scan([&](size_t index) {
-            return std::memcmp(storage.data() + index * expected.size(), expected.data(),
-                               expected.size()) == 0;
-        });
-    }
-    return report;
-}
-}  // namespace
-
-SentinelReport checkUnwrittenSentinel(ScalarType type, std::span<const std::byte> storage,
-                                      size_t firstElement, size_t elementCount,
-                                      SentinelRegion region, size_t maxReportedMismatches) {
-    return checkUnwrittenSentinel(type, storage, firstElement, elementCount, region,
-                                  maxReportedMismatches, std::nullopt);
-}
-
-SentinelReport checkUnwrittenSentinel(ScalarType type, std::span<const std::byte> storage,
-                                      size_t firstElement, size_t elementCount,
-                                      SentinelRegion region, size_t maxReportedMismatches,
-                                      std::optional<std::span<const std::byte>> expectedEncoding) {
-    validateSentinelInput(type, storage, firstElement, elementCount, expectedEncoding);
-    return scanSentinels(type, storage, region, maxReportedMismatches, elementCount,
-                         expectedEncoding, [&](auto inspect) {
-                             for (size_t index = 0; index < elementCount; ++index)
-                                 inspect(firstElement + index);
-                             return elementCount;
-                         });
-}
-
-SentinelReport checkUnusedTensorStorage(const Tensor& logicalTensor, size_t allocatedElements,
-                                        SentinelRegion region, size_t maxReportedMismatches) {
-    return checkUnusedTensorStorage(logicalTensor, allocatedElements, region, maxReportedMismatches,
-                                    std::nullopt);
-}
-
-SentinelReport checkUnusedTensorStorage(
-    const Tensor& logicalTensor, size_t allocatedElements, SentinelRegion region,
-    size_t maxReportedMismatches, std::optional<std::span<const std::byte>> expectedEncoding) {
-    const auto& layout = logicalTensor.layout();
-    validateSentinelInput(logicalTensor.type(), logicalTensor.rawEncodedBackingStorage(), 0,
-                          allocatedElements, expectedEncoding);
-    const auto bounds = detail::elementBounds(layout);
-    if (bounds && (bounds->lowest < 0 || static_cast<size_t>(bounds->highest) >= allocatedElements))
-        throw std::runtime_error("Logical tensor addresses outside allocated storage.");
-    // Distinct, in-range offsets cover the allocation when their counts agree.
-    if (logicalTensor.elementCount() == allocatedElements &&
-        detail::hasProvablyDistinctElementOffsets(layout))
-        return {};
-    std::vector<bool> used(allocatedElements, false);
-    layout.shape().forEachCoordinateLastDimensionFastest(
-        IndexRange::all(layout.shape().elementCount()),
-        [&](size_t, std::span<const size_t> coordinates) {
-            used[static_cast<size_t>(detail::preparedElementOffset(layout, coordinates))] = true;
-        });
-
-    return scanSentinels(logicalTensor.type(), logicalTensor.rawEncodedBackingStorage(), region,
-                         maxReportedMismatches, allocatedElements, expectedEncoding,
-                         [&](auto inspect) {
-                             size_t checked = 0;
-                             for (size_t index = 0; index < allocatedElements; ++index) {
-                                 if (used[index]) continue;
-                                 ++checked;
-                                 inspect(index);
-                             }
-                             return checked;
-                         });
 }
 }  // namespace roc::hostnumerics

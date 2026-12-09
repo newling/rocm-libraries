@@ -49,22 +49,6 @@ inline bool frobeniusOnlyComparison(const ComparisonOptions& options) {
 }
 
 template <typename T>
-ComparisonValue typedComparisonValue(const T& value) {
-    if constexpr (requires {
-                      value.real();
-                      value.imag();
-                  }) {
-        return {
-            static_cast<double>(value.real()),
-            static_cast<double>(value.imag()),
-            true,
-        };
-    } else {
-        return {static_cast<double>(value), 0.0, false};
-    }
-}
-
-template <typename T>
 uintmax_t unsignedIntegralMagnitude(T value) {
     static_assert(std::is_integral_v<T>);
     if constexpr (std::is_same_v<T, bool>) {

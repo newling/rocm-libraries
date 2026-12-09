@@ -3,17 +3,32 @@
 
 #pragma once
 
-#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <span>
 
-#include "comparison_common.hpp"
+#include <roc/hostnumerics/comparison.hpp>
+
 #include "prepared_scalar_storage.hpp"
 
 namespace roc::hostnumerics::detail {
+template <typename T>
+ComparisonValue typedComparisonValue(const T& value) {
+    if constexpr (requires {
+                      value.real();
+                      value.imag();
+                  }) {
+        return {
+            static_cast<double>(value.real()),
+            static_cast<double>(value.imag()),
+            true,
+        };
+    } else {
+        return {static_cast<double>(value), 0.0, false};
+    }
+}
+
 template <typename Tag>
 auto loadComparisonScalar(std::span<const std::byte> storage, ptrdiff_t offset) {
     constexpr auto type = Tag::type;
@@ -35,25 +50,4 @@ template <typename Tag>
 ComparisonValue loadComparisonValueKnown(std::span<const std::byte> storage, ptrdiff_t offset) {
     return typedComparisonValue(loadComparisonScalar<Tag>(storage, offset));
 }
-
-template <typename Tag, typename Value>
-bool isUnwrittenSentinelValue(const Value& value) {
-    constexpr auto& info = scalarTypeInfo(Tag::type);
-    if constexpr (info.category == ScalarCategory::FloatingPoint)
-        return info.supportsInfinity ? std::isinf(value) : std::isnan(value);
-    else if constexpr (info.category == ScalarCategory::Complex)
-        return std::isinf(value.real()) && std::isinf(value.imag());
-    else if constexpr (Tag::type == ScalarType::Int4)
-        return value == -8;
-    else if constexpr (info.category == ScalarCategory::SignedInteger)
-        return value == std::numeric_limits<Value>::lowest();
-    else if constexpr (info.category == ScalarCategory::UnsignedInteger)
-        return value == std::numeric_limits<Value>::max();
-    else
-        return false;
-}
-
-void validateSentinelRange(ScalarType type, std::span<const std::byte> storage, size_t firstElement,
-                           size_t elementCount);
-
 }  // namespace roc::hostnumerics::detail
