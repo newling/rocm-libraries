@@ -4,6 +4,7 @@
 """One all-group map per CPU build phase, with a barrier between maps."""
 
 import os
+import sys
 from contextlib import ExitStack
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass
@@ -62,6 +63,10 @@ class DeferredExit:
         return self._action()
 
 
+class EarlyBenchmarkExit(SystemExit):
+    """An exit whose diagnostic may be followed by output from other benchmark work."""
+
+
 def _isExecutorLive(executor) -> bool:
     """Return whether a loky/joblib or thread pool executor can still accept tasks."""
     if executor is None:
@@ -84,19 +89,27 @@ def _liveExecutorWidth() -> int:
     return getattr(executor, "_max_workers", 0) or 0
 
 
-def _runBatch(function, items, parameters, threads=None, tagStepTimings=False):
+def _runBatch(function, items, parameters, threads=None, inWorker=False):
     """Apply one worker's share of a stage with the run's global parameters."""
     OverwriteGlobalParameters(parameters)
     try:
         with ExitStack() as stack:
-            if tagStepTimings:
+            if inWorker:
                 stack.enter_context(benchmarkStepTimings())
             if threads is not None:
                 return [function(item, threads) for item in items]
             return [function(item) for item in items]
+    except SystemExit as error:
+        if inWorker:
+            raise EarlyBenchmarkExit(error.code) from error
+        raise
     finally:
         if parameters is not globalParameters and parameters.get("TimingInstrumentation"):
             flush_timing_buffer()
+        if inWorker:
+            # A reusable worker may outlive the coordinator's closing diagnostic.
+            sys.stdout.flush()
+            sys.stderr.flush()
 
 
 class _Step:
@@ -183,7 +196,7 @@ def _runPhase(groups, executor, width, threads):
             if skipped(group):
                 continue
             try:
-                values = _runBatch(*args, tagStepTimings=False)
+                values = _runBatch(*args)
                 results[group][start:start + len(values)] = values
             except (Exception, SystemExit) as error:
                 recordFailure(group, error)

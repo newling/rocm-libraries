@@ -51,7 +51,7 @@ from .SolutionStructs.Validators.MatrixInstruction import matrixInstructionToMIP
 from .SolutionStructs.Naming import RegisterAllocationMerges, getSolutionNameMin, \
     getKernelNameMin
 
-from .BenchmarkBuild import BuildStage, DeferredExit, Phase, runBuildStages
+from .BenchmarkBuild import BuildStage, DeferredExit, EarlyBenchmarkExit, Phase, runBuildStages
 from .BenchmarkStructs import BenchmarkProcess
 from .backends import BackendFactory
 from .backends.config import parse_backend_config
@@ -918,11 +918,9 @@ class _StepBatch:
             if isinstance(event, int):
                 try:
                     finish = outcomes[event].result()
-                except SystemExit:
+                except SystemExit as error:
                     if ranEarlier:
-                        print("Tensile::FATAL: stopped by the error above, after finishing the steps"
-                              " prepared before it")
-                        sys.stdout.flush()
+                        raise EarlyBenchmarkExit(error.code) from error
                     raise
                 _, returncode = finish()
                 ranEarlier = True
@@ -945,22 +943,25 @@ def _stepBatchFor(batchSteps: bool):
     at the failing step. Leaving the helper executor cancels queued compiles and
     waits for any compile already running.
     """
-    with helperCompileExecutor() as helperExecutor:
-        stepBatch = _StepBatch(helperExecutor) if batchSteps else None
-        try:
-            yield stepBatch
-        except SystemExit:
-            if stepBatch is not None and stepBatch.finish():
-                print("Tensile::FATAL: stopped by the error above, after finishing the steps"
-                      " prepared before it")
-                sys.stdout.flush()
-            raise
-        except Exception:
+    try:
+        with helperCompileExecutor() as helperExecutor:
+            stepBatch = _StepBatch(helperExecutor) if batchSteps else None
+            try:
+                yield stepBatch
+            except SystemExit as error:
+                if stepBatch is not None and stepBatch.finish():
+                    raise EarlyBenchmarkExit(error.code) from error
+                raise
+            except Exception:
+                if stepBatch is not None:
+                    stepBatch.finish()
+                raise
             if stepBatch is not None:
                 stepBatch.finish()
-            raise
-        if stepBatch is not None:
-            stepBatch.finish()
+    except EarlyBenchmarkExit as error:
+        if error.code not in (None, 0):
+            print("Tensile::FATAL: stopped by the error above.", flush=True)
+        raise
 
 
 def _benchmarkProblemType(backendConfig, problemTypeConfig, problemSizeGroupConfig, problemSizeGroupIdx,
@@ -1390,16 +1391,9 @@ def main(
     usesBenchmarkResults = backendImpl.uses_benchmark_results()
     writeResultsFile = globalParameters["ForceResultsFile"] or hasLibraryLogic or usesBenchmarkResults
 
-    # Load solution pool index if provided and supported by the backend
-    solutionPoolIndex = None
-    if solutionPoolFiles:
-        if backendImpl.supports_solution_pool():
-            solutionPoolIndex = _loadSolutionPool(solutionPoolFiles)
-        else:
-            printWarning(f"Backend '{backend_name}' does not support solution pools; ignoring provided pool files.")
-            solutionPoolFiles = None
-
-    benchmarkDataPath = ensurePath(outputPath / BENCHMARK_DATA_DIR)
+    if solutionPoolFiles and not backendImpl.supports_solution_pool():
+        printWarning(f"Backend '{backend_name}' does not support solution pools; ignoring provided pool files.")
+        solutionPoolFiles = None
 
     totalTestFails = 0
     # Recover the originating YAML path (or first of a list) so input-YAML
@@ -1448,6 +1442,8 @@ def main(
     batchSteps = not usesBenchmarkResults
 
     with _stepBatchFor(batchSteps) as stepBatch:
+        solutionPoolIndex = _loadSolutionPool(solutionPoolFiles) if solutionPoolFiles else None
+        benchmarkDataPath = ensurePath(outputPath / BENCHMARK_DATA_DIR)
         for outerIdx, benchmarkProblemTypeConfig in enumerate(config):
             problemTypeConfig = benchmarkProblemTypeConfig[0]
             if len(benchmarkProblemTypeConfig) < 2:

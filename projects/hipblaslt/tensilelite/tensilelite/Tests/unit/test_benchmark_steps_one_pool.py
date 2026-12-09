@@ -1484,6 +1484,42 @@ def test_between_phase_shutdown_recreates_loky_executor():
         Parallel.shutdownWorkerPool()
 
 
+def test_worker_exit_is_reported_after_the_helper_finishes(monkeypatch, capfd):
+    monkeypatch.setattr(BP, "_poolSize", lambda: 2)
+    releaseHelper = threading.Event()
+
+    def helper():
+        assert releaseHelper.wait(timeout=30)
+        print("helper finished", flush=True)
+
+    def reject(candidate):
+        try:
+            BP.printExit(candidate)
+        finally:
+            print("worker cleanup")
+
+    def workflow():
+        try:
+            yield Build.BuildStage(Build.Phase.DERIVE, reject, ["invalid candidate"] * 2)
+        finally:
+            releaseHelper.set()
+
+    Parallel.shutdownWorkerPool()
+    try:
+        with pytest.raises(SystemExit) as exc:
+            with BP._stepBatchFor(True) as batch:
+                batch.helperExecutor.submit(helper)
+                batch.addStep("dir0", workflow())
+    finally:
+        Parallel.shutdownWorkerPool()
+    assert exc.value.code == -1
+    lines = capfd.readouterr().out.splitlines()
+    assert "Tensile::FATAL: invalid candidate" in lines
+    assert "worker cleanup" in lines
+    assert "helper finished" in lines
+    assert lines[-1].startswith("Tensile::FATAL:")
+
+
 def test_advance_failure_stops_subsequent_groups_and_keeps_closing_fatal(capsys):
     """If group 0 exits in post-phase advance(), group 1 must not advance or print after FATAL."""
     from tensilelite.Common.Utilities import printExit
