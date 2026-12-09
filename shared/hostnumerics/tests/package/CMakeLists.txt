@@ -18,7 +18,8 @@ find_package(
     OPTIONAL_COMPONENTS BLAS
 )
 
-add_executable(hostnumerics-package-test main.cpp)
+add_executable(hostnumerics-package-test main.cpp
+    "${HOSTNUMERICS_SOURCE_DIR}/tests/periodic_initialization_test.cpp")
 target_link_libraries(hostnumerics-package-test PRIVATE roc::hostnumerics-core GTest::gtest_main)
 add_test(
     NAME hostnumerics-core-package-consumer
