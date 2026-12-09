@@ -129,6 +129,12 @@ def _workerPid(_item):
     return os.getpid()
 
 
+@pytest.fixture(autouse=True)
+def _freshPoolWidth(monkeypatch):
+    """Start each test without a pool width remembered from an earlier test."""
+    monkeypatch.setattr(Build, "_poolWidth", 0)
+
+
 def _buildInPoolWorker():
     def workflow():
         return (yield Build.BuildStage(Build.Phase.DERIVE, _workerPid, [0, 1]))
@@ -177,8 +183,8 @@ def test_groups_share_each_phase_and_wait_for_all_other_groups(monkeypatch):
         outcomes = Build.runBuildStages([group("a"), group("b")], 2)
     assert [outcome.result() for outcome in outcomes] == ["a", "b"]
     assert [p for p, _ in completed] == sorted(p for p, _ in completed)
-    assert getPool.call_count == 1
-    assert getPool.call_args.kwargs["n_jobs"] == 2
+    assert getPool.call_count == len(Build.Phase) - 1
+    assert {call.kwargs["n_jobs"] for call in getPool.call_args_list} == {2}
 
 
 def test_skipped_and_empty_phases_do_not_move_later_work_forward():
@@ -827,7 +833,7 @@ def test_warm_loky_workers_survive_narrow_phase_in_next_run_build_stages(tmp_pat
 
     def narrowThenWide():
         derivePids = yield Build.BuildStage(Build.Phase.DERIVE, _workerPid, [0, 1])
-        assert Build._liveExecutorWidth() == 4
+        assert Build._poolWidth == 4
         genPids = yield Build.BuildStage(Build.Phase.GENERATE, _barrierPid, [(str(b2), 4)] * 4)
         return derivePids, genPids
 
@@ -877,7 +883,6 @@ def test_link_phase_scales_threads_by_batch_job_count(
     with ThreadPoolExecutor(min(budget, max(1, jobCount))) as pool:
         getPool = MagicMock(return_value=pool)
         monkeypatch.setattr(Build, "get_memmapping_executor", getPool)
-        monkeypatch.setattr(Build, "_liveExecutorWidth", lambda: 0)
         outcomes = Build.runBuildStages(workflows, budget)
 
     assert (getPool.call_count > 0) is expectPool
@@ -1128,7 +1133,6 @@ def test_batched_phase_timings_record_once_per_phase_without_inflation(tmp_path,
     try:
         with ThreadPoolExecutor(2) as pool:
             stubbedStep.setattr(Build, "get_memmapping_executor", lambda *a, **kw: pool)
-            stubbedStep.setattr(Build, "_liveExecutorWidth", lambda: 0)
             with BP._stepBatchFor(True) as stepBatch:
                 _benchmarkProblemType(tmp_path, stepBatch, problemSizeGroupIdx=0)
                 _benchmarkProblemType(tmp_path, stepBatch, problemSizeGroupIdx=1)
@@ -1288,7 +1292,6 @@ def test_mid_phase_submit_failure_records_group_error_and_preserves_earlier_grou
         return (yield Build.BuildStage(Build.Phase.GENERATE, lambda x: x * 10, [3]))
 
     monkeypatch.setattr(Build, "get_memmapping_executor", lambda *a, **kw: _FailingSubmitExecutor())
-    monkeypatch.setattr(Build, "_liveExecutorWidth", lambda: 0)
 
     out0, out1, out2 = Build.runBuildStages([g0(), g1(), g2()], 2)
     assert out0.result() == [10]
@@ -1357,11 +1360,11 @@ def test_in_place_executor_shrink_between_phases_rewidens_for_outer_budget(tmp_p
 
     def outerWide():
         first = yield Build.BuildStage(Build.Phase.DERIVE, _barrierPid, [(str(b1), 4)] * 4)
-        assert Build._liveExecutorWidth() == 4
+        assert Build._poolWidth == 4
         inner = Build.runBuildStages([innerNarrow()], 2)[0].result()
-        assert Build._liveExecutorWidth() == 2
+        assert Build._poolWidth == 2
         second = yield Build.BuildStage(Build.Phase.GENERATE, _barrierPid, [(str(b2), 4)] * 4)
-        assert Build._liveExecutorWidth() == 4
+        assert Build._poolWidth == 4
         return first, inner, second
 
     Parallel.shutdownWorkerPool()
@@ -1457,7 +1460,6 @@ def test_run_phase_cuts_off_later_groups_after_earlier_group_fails(monkeypatch, 
     else:
         with ThreadPoolExecutor(2) as pool:
             monkeypatch.setattr(Build, "get_memmapping_executor", lambda *a, **kw: pool)
-            monkeypatch.setattr(Build, "_liveExecutorWidth", lambda: 0)
             out0, out1 = Build.runBuildStages([g0(), g1()], 2)
         # At most the initial lookahead window (2*width - 1 = 3) could be queued before g0 failed.
         assert len(ranGroup1) < 10
@@ -1786,7 +1788,6 @@ def test_priority_key_submit_failures_do_not_leave_earlier_group_unexecuted(monk
     monkeypatch.setattr(
         Build, "get_memmapping_executor", lambda *a, **kw: _HigherIndexFailsSubmitExecutor()
     )
-    monkeypatch.setattr(Build, "_liveExecutorWidth", lambda: 0)
 
     # 7 groups with budget=2 (2*width=4): g6..g1 fail submit (6 > 4 consecutive failures),
     # yet g0 (lowest priority) must still be pulled and executed rather than returning [None].
@@ -1859,7 +1860,6 @@ def test_run_phase_cancels_queued_futures_for_failing_and_later_groups(monkeypat
         yield Build.BuildStage(Build.Phase.GENERATE, lambda x: x, ["g1_queued"])
 
     monkeypatch.setattr(Build, "get_memmapping_executor", lambda *a, **kw: _QueuedExecutor())
-    monkeypatch.setattr(Build, "_liveExecutorWidth", lambda: 0)
 
     out0, out1 = Build.runBuildStages([g0(), g1()], 2)
     with pytest.raises(RuntimeError, match="g0 boom"):
