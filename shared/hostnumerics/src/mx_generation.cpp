@@ -6,13 +6,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
+#include <roc/hostnumerics/block_dequantization.hpp>
 #include <roc/hostnumerics/mx.hpp>
 
 #include "detail/checked_arithmetic.hpp"
@@ -21,7 +21,7 @@
 #include "detail/generation_values.hpp"
 #include "detail/index_iteration.hpp"
 #include "detail/mx_packing.hpp"
-#include "detail/runtime_tensor_io.hpp"
+#include "detail/scale_blocking.hpp"
 #include "detail/small_float_dispatch.hpp"
 #include "detail/threading.hpp"
 
@@ -47,41 +47,7 @@ struct MxGenerationInvocation : MxGenerationOptions {
     MxDataGeneration data;
 };
 
-struct ScaleBlocking {
-    size_t blockAxis;
-    size_t blockSize;
-    size_t blockedExtent;
-    size_t freeExtent;
-    size_t blockCount;
-    size_t scaleCount;
-
-    ScaleBlocking(const Shape& shape, size_t axis, size_t size)
-        : blockAxis(axis),
-          blockSize(size),
-          blockedExtent(shape[axis]),
-          freeExtent(shape[1 - axis]),
-          blockCount(detail::ceilDivide(blockedExtent, blockSize)),
-          scaleCount(detail::checkedMultiply(blockCount, freeExtent, "MX scale count overflow.")) {}
-
-    std::pair<size_t, size_t> blockAndFreeCoordinate(size_t scaleIndexValue) const {
-        if (blockAxis == 0) return {scaleIndexValue % blockCount, scaleIndexValue / blockCount};
-        return {scaleIndexValue / freeExtent, scaleIndexValue % freeExtent};
-    }
-
-    std::pair<size_t, size_t> dataCoordinates(size_t block, size_t freeCoordinate,
-                                              size_t offsetInBlock) const {
-        if (blockAxis == 0) return {block * blockSize + offsetInBlock, freeCoordinate};
-        return {freeCoordinate, block * blockSize + offsetInBlock};
-    }
-
-    size_t blockElementCount(size_t block) const {
-        return std::min(blockSize, blockedExtent - block * blockSize);
-    }
-
-    Shape naturalScaleShape() const {
-        return blockAxis == 0 ? Shape{freeExtent, blockCount} : Shape{blockCount, freeExtent};
-    }
-};
+using detail::ScaleBlocking;
 
 bool isSupportedDataType(ScalarType type) {
     switch (type) {
@@ -407,7 +373,7 @@ MxTensor MxTensor::allocate(Shape shape, ScalarType dataType, ScalarType scaleTy
         describeStorage(shape, dataType, scaleType, leadingDimension, blockAxis, blockSize);
     Tensor backing(dataType, Shape{storage.physicalElements});
     return {backing.shareStorageWithLayout(std::move(storage.dataLayout)),
-            Tensor(scaleType, storage.blocking.naturalScaleShape()), blockAxis, blockSize};
+            Tensor(scaleType, storage.blocking.mxScaleShape()), blockAxis, blockSize};
 }
 
 MxTensor generateMx(Shape shape, MxDataGeneration generation, const MxGenerationOptions& options) {
@@ -433,7 +399,7 @@ MxTensor generateMx(Shape shape, MxDataGeneration generation, const MxGeneration
     Tensor data = Tensor::takeOwnershipOfEncodedBackingStorage(
         problem.dataType, std::move(storage.dataLayout), std::move(dataStorage));
     Tensor scales = Tensor::takeOwnershipOfEncodedBackingStorage(
-        problem.scaleType, Layout::contiguousLastDimensionFastest(blocking.naturalScaleShape()),
+        problem.scaleType, Layout::contiguousLastDimensionFastest(blocking.mxScaleShape()),
         std::move(scaleRawValues));
     return {std::move(data), std::move(scales), problem.blockAxis, problem.blockSize};
 }
@@ -442,40 +408,15 @@ Tensor MxTensor::dequantize() const {
     if (data.shape().rank() != 2 || blockAxis > 1 || blockSize == 0)
         throw std::runtime_error(
             "MX decoding requires a rank-two operand and a valid block axis and size.");
-    const ScaleBlocking blocking(data.shape(), blockAxis, blockSize);
-    if (scales.shape() != blocking.naturalScaleShape() ||
-        !isSupportedTypePair(data.type(), scales.type()))
+    if (scales.shape().rank() != 2 || !isSupportedTypePair(data.type(), scales.type()))
         throw std::runtime_error(
             "MX scales must match the operand's block shape and scalar format.");
 
-    Tensor decoded = Tensor::allocateUninitialized(
-        ScalarType::Float32, Layout::contiguousFirstDimensionFastest(data.shape()));
-    const auto values = decodedDataValues(data.type());
-    const auto bits = scalarTypeInfo(data.type()).storageBits;
-    const auto packed = data.rawEncodedBackingStorage();
-    const auto output = decoded.rawEncodedBackingStorage();
-    const auto& layout = data.layout();
-    const size_t rows = data.shape()[0];
-    const detail::RuntimeMatrixReader<float> readScale(scales);
-    const size_t scaleColumns = scales.shape()[1];
-    const int threads = detail::operationThreadCount(data.elementCount(), 4096);
-    forEachScaleRange(blocking.scaleCount, threads, [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            const auto [block, freeCoordinate] = blocking.blockAndFreeCoordinate(i);
-            const float scale = readScale(i / scaleColumns, i % scaleColumns);
-            for (size_t offset = 0; offset < blocking.blockElementCount(block); ++offset) {
-                const auto [row, column] = blocking.dataCoordinates(block, freeCoordinate, offset);
-                const auto source = layout.offset() +
-                                    static_cast<ptrdiff_t>(row) * layout.stride(0) +
-                                    static_cast<ptrdiff_t>(column) * layout.stride(1);
-                const auto raw =
-                    detail::readPackedCode(packed, static_cast<uint64_t>(source) * bits, bits);
-                const float value = static_cast<float>(values[raw] * scale);
-                std::memcpy(output.data() + (column * rows + row) * sizeof(float), &value,
-                            sizeof(value));
-            }
-        }
-    });
-    return decoded;
+    // MX stores the scale axes in (column, row) order for both block directions.
+    const auto& layout = scales.layout();
+    const auto operandScales = scales.shareStorageWithLayout(
+        Layout(Shape{scales.shape()[1], scales.shape()[0]}, {layout.stride(1), layout.stride(0)},
+               layout.offset()));
+    return dequantizeBlocks(data, operandScales, blockAxis, blockSize, ScalarType::Float32);
 }
 }  // namespace roc::hostnumerics

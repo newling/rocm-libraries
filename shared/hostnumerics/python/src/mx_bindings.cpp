@@ -4,6 +4,7 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/vector.h>
 
+#include <roc/hostnumerics/block_dequantization.hpp>
 #include <roc/hostnumerics/mx.hpp>
 
 #include "bindings.hpp"
@@ -13,6 +14,9 @@ using namespace nb::literals;
 
 namespace roc::hostnumerics::python_bindings {
 void registerMxBindings(nb::module_& module) {
+    module.def("dequantize_blocks", &dequantizeBlocks, "data"_a, "scales"_a, "block_axis"_a,
+               "block_size"_a, "output_type"_a, "zero_points"_a = nb::none());
+
     nb::enum_<MxDataQuantization>(module, "MxDataQuantization")
         .value("Nearest", MxDataQuantization::Nearest)
         .value("PreserveRange", MxDataQuantization::PreserveRange)

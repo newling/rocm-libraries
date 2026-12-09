@@ -224,13 +224,17 @@ and `arithmeticPrecision` chooses float or double evaluation. These settings
 allow product adapters to preserve their existing numerical validation rules
 without reimplementing tensor traversal or reporting.
 
-## Block-scaled MX data
+## Block dequantization and MX data
 
-MX formats store low-precision data together with one scale shared by a block
-of elements. `generateMx` produces the packed data tensor, a natural-layout
-scale tensor, a per-element map to those scales, and a decoded F32 reference.
-This keeps the generated encoding and the mathematical value available from
-one result.
+Block-scaled matrices share a scale across consecutive elements along one axis.
+`dequantizeBlocks` (`dequantize_blocks` in Python) reads the stored codes, subtracts
+the optional zero point, and multiplies by the scale in Float32. The scale matrix
+follows the operand axes, with one entry per block including a partial final block.
+Zero points can be a scalar or a tensor that broadcasts to the scale matrix.
+The output type selects FP16, BF16 or FP32 rounding.
+
+`generateMx` returns the packed data and its scales in MX's natural layout.
+`MxTensor::dequantize` decodes their current values into compact FP32 columns.
 
 Data generation and scale generation are orthogonal. `MxDataGeneration`
 controls source values and how they are quantized into the data format.
