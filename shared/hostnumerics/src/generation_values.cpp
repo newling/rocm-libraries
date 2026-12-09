@@ -66,6 +66,8 @@ double typeMaximum(ScalarType requestedType) {
         }
         case ScalarType::Int4:
             return 7.0;
+        case ScalarType::UInt4:
+            return 15.0;
         case ScalarType::E8M0:
         case ScalarType::E8M0Zero:
             return decodeE8M0(0xfeU);
@@ -86,6 +88,7 @@ double typeLowest(ScalarType requestedType) {
     const ScalarType type = generationComponentType(requestedType);
     switch (type) {
         case ScalarType::Boolean:
+        case ScalarType::UInt4:
         case ScalarType::UInt8:
         case ScalarType::UInt16:
         case ScalarType::UInt32:

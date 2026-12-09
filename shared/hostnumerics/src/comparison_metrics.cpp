@@ -114,6 +114,7 @@ double encodedUlpDistance(double exact, double approximation, ScalarType type) {
         case ScalarType::UInt64:
         case ScalarType::Int64:
         case ScalarType::Int4:
+        case ScalarType::UInt4:
             return std::abs(exact - approximation);
         default:
             throw std::runtime_error("Invalid scalar type for ULP distance.");

@@ -39,7 +39,7 @@ auto loadComparisonScalar(std::span<const std::byte> storage, ptrdiff_t offset) 
         return preparedDecodeScalarKnown<Tag, int64_t>(storage, offset);
     else if constexpr (category == ScalarCategory::SignedInteger ||
                        category == ScalarCategory::UnsignedInteger || type == ScalarType::Float32)
-        return preparedDecodeScalarKnown<Tag, typename Tag::Storage>(storage, offset);
+        return preparedDecodeScalarKnown<Tag, ScalarCode<Tag>>(storage, offset);
     else if constexpr (category == ScalarCategory::Complex)
         return preparedDecodeScalarKnown<Tag, std::complex<double>>(storage, offset);
     else

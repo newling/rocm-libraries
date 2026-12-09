@@ -172,6 +172,7 @@ class GenerationTests(unittest.TestCase):  # noqa: F405
             (hv.ScalarType.Float6E2M3, 7.5),
             (hv.ScalarType.Float6E3M2, 28.0),
             (hv.ScalarType.Float8E4M3, 448.0),
+            (hv.ScalarType.UInt4, 15),
             (hv.ScalarType.Int8, 127),
             (hv.ScalarType.Int32, np.iinfo(np.int32).max),
         )

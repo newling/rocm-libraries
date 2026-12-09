@@ -47,7 +47,7 @@ broadcasting rules. Elementwise `add` and `multiply` therefore consume ordinary
 tensors without separate axis or replication descriptors.
 
 `ScalarType` includes ordinary integer, floating-point, and complex types as
-well as the packed FP4, FP6, and Int4 encodings and the scale formats used by
+well as the packed FP4, FP6, Int4, and UInt4 encodings and the scale formats used by
 MX. Strides are measured in logical elements even when several encoded values
 share one byte.
 
@@ -64,7 +64,7 @@ from values of another type (`Tensor::scalar`, `copyValuesWithConversion`) and
 (`Tensor(value)`, `copyNativeValues`, `copyNativeStorage`) is exact and takes no
 options. Operations that round results to an output type, including a native
 number operand and recipe generation without options, truncate and wrap integers
-as a C++ cast does, saturate Int4, and use the floating defaults.
+as a C++ cast does, saturate Int4 and UInt4, and use the floating defaults.
 
 `PeriodicInitialization` repeats an encoded seed tensor across a logical shape
 of the same rank. It owns a compact snapshot: changing the original seed cannot

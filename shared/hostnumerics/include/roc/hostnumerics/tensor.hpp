@@ -29,7 +29,7 @@ namespace detail {
 // Conversion policies of operations whose results are rounded to an output type:
 // elementwise arithmetic (including a native scalar operand), matrix operand
 // materialization and recipe generation without explicit options. They truncate and
-// wrap as a native C++ conversion does, except that a value stored as Int4 saturates.
+// wrap as a native C++ conversion does, except that Int4 and UInt4 saturate.
 // Floating choices use the defaults. Element access and explicit conversions take
 // ScalarConversionOptions from the caller instead.
 inline constexpr ScalarConversionOptions operationLoadOptions() {
@@ -40,7 +40,9 @@ inline constexpr ScalarConversionOptions operationLoadOptions() {
 
 inline constexpr ScalarConversionOptions operationStoreOptions(ScalarType destination) {
     const IntegerOverflow overflow =
-        destination == ScalarType::Int4 ? IntegerOverflow::Saturate : IntegerOverflow::ModuloWrap;
+        destination == ScalarType::Int4 || destination == ScalarType::UInt4
+            ? IntegerOverflow::Saturate
+            : IntegerOverflow::ModuloWrap;
     return {IntegerRounding::TowardZero,     overflow,
             FloatingRounding::NearestEven,   FloatingSourcePrecision::Float32,
             FloatingOverflow::FormatDefault, E8M0Underflow::Nearest};

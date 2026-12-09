@@ -504,6 +504,9 @@ TEST(GenerationRecipe, PackedIntegerGenerationHonorsTheConversionPolicy) {
         GenerationRecipe::realOnly(GenerationRecipe::serialIndex(), 0, LastDimensionFastest{});
     const auto ordinary = generate(ScalarType::Int4, Shape{10}, serial);
     EXPECT_EQ(ordinary.rawEncodedBackingStorage()[4], std::byte{0x77});
+    const auto unsignedValues = generate(ScalarType::UInt4, Shape{18}, serial);
+    EXPECT_EQ(unsignedValues.rawEncodedBackingStorage()[7], std::byte{0xfe});
+    EXPECT_EQ(unsignedValues.rawEncodedBackingStorage()[8], std::byte{0xff});
     const auto uniform = generate(
         ScalarType::Int4, Shape{2},
         GenerationRecipe::realOnly(GenerationRecipe::uniformInteger({.lower = 10, .upper = 10}), 0,

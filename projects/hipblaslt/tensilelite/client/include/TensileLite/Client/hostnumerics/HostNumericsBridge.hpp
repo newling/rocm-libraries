@@ -303,6 +303,7 @@ namespace TensileLite::Client
             case ScalarType::ComplexFloat64:
                 return 1e-12;
             case ScalarType::Boolean:
+            case ScalarType::UInt4:
             case ScalarType::UInt8:
             case ScalarType::Int8:
             case ScalarType::UInt16:

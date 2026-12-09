@@ -69,15 +69,18 @@ TEST(Comparison, WideIntegerSentinelsRejectAnAdjacentStoredValue) {
     check(high, high - 1);
 }
 
-TEST(Comparison, PackedSignedSentinelUsesTheFourBitMinimum) {
+TEST(Comparison, PackedIntegerSentinelsUseTheirFourBitExtrema) {
     using namespace roc::hostnumerics;
-    const std::array bytes{std::byte{0x98}};  // -8, then -7.
-    const auto report =
-        checkUnwrittenSentinel(ScalarType::Int4, bytes, 0, 2, SentinelRegion::Before, 1);
-    EXPECT_EQ(report.checked, 2u);
-    ASSERT_EQ(report.mismatches, 1u);
-    ASSERT_EQ(report.reportedMismatches.size(), 1u);
-    EXPECT_EQ(report.reportedMismatches[0].index, 1u);
+    // The low nibble is the signed minimum or unsigned maximum. The high nibble is adjacent.
+    for (const auto& [type, code] : {std::pair{ScalarType::Int4, std::byte{0x98}},
+                                     std::pair{ScalarType::UInt4, std::byte{0xef}}}) {
+        const std::array bytes{code};
+        const auto report = checkUnwrittenSentinel(type, bytes, 0, 2, SentinelRegion::Before, 1);
+        EXPECT_EQ(report.checked, 2u);
+        ASSERT_EQ(report.mismatches, 1u);
+        ASSERT_EQ(report.reportedMismatches.size(), 1u);
+        EXPECT_EQ(report.reportedMismatches[0].index, 1u);
+    }
 }
 
 TEST(Comparison, BooleanStorageHasNoDefaultUnwrittenSentinel) {
