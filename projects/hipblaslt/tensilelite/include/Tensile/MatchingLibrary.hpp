@@ -136,16 +136,19 @@ namespace TensileLite
         {
             SolutionSet<MySolution> rv;
 
-            auto matches = searchType != SolutionLibrarySearchType::DEFAULT
-                               ? table->GetAll()
-                               : table->matchesInOrder(problems[0]);
+            auto search = [&](std::vector<Element> const& rows) {
+                for(auto const& row : rows)
+                {
+                    auto rowSolutions
+                        = row->findAllSolutionsGroupedGemm(problems, hardware, searchType);
+                    rv.insert(rowSolutions.begin(), rowSolutions.end());
+                }
+            };
 
-            for(auto const& row : matches)
-            {
-                auto rowSolutions
-                    = row->findAllSolutionsGroupedGemm(problems, hardware, searchType);
-                rv.insert(rowSolutions.begin(), rowSolutions.end());
-            }
+            if(searchType == SolutionLibrarySearchType::DEFAULT)
+                search(table->matchesInOrder(problems[0]));
+            else
+                search(*sizeIndependentRows());
 
             return rv;
         }

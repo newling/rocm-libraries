@@ -74,6 +74,15 @@ namespace
             ++searches.at(solution->index);
             return {solution};
         }
+
+        SolutionSet<ContractionSolution>
+            findAllSolutionsGroupedGemm(std::vector<ContractionProblemGemm> const&,
+                                        Hardware const&,
+                                        SolutionLibrarySearchType) const override
+        {
+            ++searches.at(solution->index);
+            return {solution};
+        }
     };
 
     // A table with one entry per listed solution index, at sizes 64, 128, 256 and so on.
@@ -226,6 +235,36 @@ TEST(GetAllAlgosSearch, smoke_ReplacedTableIsSearched)
         makeProblem(1), makeGpu(), SolutionLibrarySearchType::GEMM_TYPE_ONLY);
     EXPECT_EQ(solutions, solutionsOf(second, {11}));
     EXPECT_EQ(second.counts(), (std::map<int, int>{{11, 1}}));
+}
+
+// Grouped-GEMM size-independent searches reuse the deduplicated row list, while DEFAULT still
+// visits every matched table entry.
+TEST(GetAllAlgosSearch, smoke_GroupedGemmSizeIndependentSearchVisitsEachSolutionOnce)
+{
+    CountingTable                     t({7, 9, 7, 7, 9});
+    ContractionProblemMatchingLibrary library;
+    library.table = t.table;
+
+    std::vector<ContractionProblemGemm> problems = {makeProblem(1)};
+    for(auto searchType : kSizeIndependentSearches)
+    {
+        for(int repeat = 0; repeat < 2; ++repeat)
+        {
+            t.resetCounts();
+            auto solutions = library.findAllSolutionsGroupedGemm(problems, makeGpu(), searchType);
+            EXPECT_EQ(solutions, solutionsOf(t, {7, 9}));
+            EXPECT_EQ(t.counts(), (std::map<int, int>{{7, 1}, {9, 1}}))
+                << "search type " << static_cast<int>(searchType) << ", search " << repeat;
+        }
+    }
+
+    t.resetCounts();
+    std::vector<ContractionProblemGemm> matched = {makeProblem(128)};
+    auto solutions = library.findAllSolutionsGroupedGemm(
+        matched, makeGpu(), SolutionLibrarySearchType::DEFAULT);
+    EXPECT_EQ(solutions, solutionsOf(t, {7, 9}));
+    EXPECT_EQ(t.counts(), (std::map<int, int>{{7, 3}, {9, 2}}));
+    EXPECT_EQ(t.table->getAllCalls.load(), 1);
 }
 
 // Searches that start together on a new library build the kept rows once between them, and each
