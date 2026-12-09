@@ -55,6 +55,10 @@ The C++ and Python walkthroughs are [tutorial.cpp](examples/tutorial.cpp) and
 in [scalar_type.hpp](include/roc/hostnumerics/scalar_type.hpp); the
 [core tests](tests/core_test.cpp) include a compiled dispatch example.
 
+The [C++ Tensor tutorial](tests/tensor_tutorial_test.cpp) and
+[Python Tensor tutorial](python/tests/test_tensor_api.py) demonstrate storage,
+shared views, and conversion.
+
 [ReshapePermutation](include/roc/hostnumerics/reshape_permutation.hpp) describes
 padding, factoring dimensions, and reordering factors in contiguous storage.
 Its [tutorial test](tests/reshape_permutation_test.cpp) shows how to materialize

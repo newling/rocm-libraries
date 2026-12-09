@@ -1,8 +1,6 @@
 # Copyright Advanced Micro Devices, Inc., or its affiliates.
 # SPDX-License-Identifier: MIT
 
-from __future__ import annotations
-
 from . import _hostnumerics as _native
 from ._hostnumerics import *  # noqa: F403
 from ._hostnumerics import __version__ as __version__
@@ -133,3 +131,15 @@ def matmul_into(
         conjugate_b,
     )
     return _native._matmul_into(a, b, output, options, indices, index_order, backend)
+
+
+__all__ = [
+    "__version__",
+    *(name for name in dir(_native) if not name.startswith("_")),
+    "copy_from_numpy",
+    "copy_from_numpy_converted",
+    "decode_to_numpy",
+    "default_decoded_dtype",
+    "matmul",
+    "matmul_into",
+]
