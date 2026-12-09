@@ -922,7 +922,7 @@ def test_zero_surviving_solutions_after_kernel_stages_exits_after_earlier_groups
         print("collected group 0")
         collected.append(errors)
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(RuntimeError, match="^No valid solutions found$"):
         with BP._stepBatchFor(True) as stepBatch:
             _benchmarkProblemType(tmp_path, stepBatch, problemSizeGroupIdx=0)
             stepBatch.endGroup("group0.csv", 0, collect)
@@ -933,7 +933,7 @@ def test_zero_surviving_solutions_after_kernel_stages_exits_after_earlier_groups
     assert helperFinished == [0, 1]
     lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
     assert lines.index("collected group 0") < len(lines) - 1
-    assert lines[-1].startswith("Tensile::FATAL: write solutions and kernels results 0 valid")
+    assert lines[-1] == "Tensile::FATAL: No valid solutions found"
     assert "stopped by the error above" not in "\n".join(lines)
 
 
@@ -1608,7 +1608,7 @@ def test_group0_zero_solutions_after_kernel_stages_skips_later_write(tmp_path, s
     stubbedStep.setattr(BP, "prepareBenchmarkFiles", prepareBenchmarkFiles)
     stubbedStep.setattr(BP, "benchmarkKernelStages", kernelStages)
 
-    with pytest.raises(SystemExit):
+    with pytest.raises(RuntimeError, match="^No valid solutions found$"):
         with BP._stepBatchFor(True) as stepBatch:
             _benchmarkProblemType(tmp_path, stepBatch, problemSizeGroupIdx=0)
             _benchmarkProblemType(tmp_path, stepBatch, problemSizeGroupIdx=1)
@@ -1616,7 +1616,7 @@ def test_group0_zero_solutions_after_kernel_stages_skips_later_write(tmp_path, s
     assert wroteGroups == []
     assert helperFinished == [0]
     lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
-    assert lines[-1].startswith("Tensile::FATAL: write solutions and kernels results 0 valid")
+    assert lines[-1] == "Tensile::FATAL: No valid solutions found"
 
 
 def test_link_phase_schedules_largest_code_object_first_across_groups():

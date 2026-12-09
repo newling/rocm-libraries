@@ -766,12 +766,21 @@ def _writeBuiltSolutions(writeFiles, solutions, filename, step, splitGSU, data, 
     return files
 
 
+def _raiseNoBuiltSolutions():
+    message = "No valid solutions found"
+    print(f"Tensile::FATAL: {message}", flush=True)
+    raise RuntimeError(message)
+
+
 def _finishBenchmarkFiles(context: _BenchmarkFilesContext, codeObjectFiles):
     """Write the benchmark library and configure its client with the linked code objects.
 
     Return (code object paths, library path) relative to context.sourcePath for use
     in the cache manifest. The caller supplies the solutions that survived compilation.
     """
+    if not context.solutions:
+        _raiseNoBuiltSolutions()
+
     with timing_context("python_kernel_bench_postprocess"):
         with timing_context("python_benchpost_naming"):
             for s in context.solutions:
@@ -842,9 +851,6 @@ def _finishBenchmarkFiles(context: _BenchmarkFilesContext, codeObjectFiles):
                     gateTypeArgs=context.gateTypeArgs, probSolMap=context.probSolMap,
                     sourceDir=str(context.sourcePath), writeResultsFile=context.writeResultsFile,
                 )
-
-    if len(context.solutions) == 0:
-        printExit("write solutions and kernels results 0 valid soultion.")
 
     return codeObjectFiles, libraryFileRel
 
@@ -1131,7 +1137,7 @@ def _benchmarkProblemType(backendConfig, problemTypeConfig, problemSizeGroupConf
                     def exitNoSolutions():
                         with timing_context("python_kernel_compilation"):
                             filesBuild.kernels.finish()
-                        printExit("write solutions and kernels results 0 valid soultion.")
+                        _raiseNoBuiltSolutions()
                     return DeferredExit(exitNoSolutions)
                 # Data/<step>.yaml is also read and updated by cache hits. Publish it
                 # in order after the helper succeeds, together with the cache manifest.
