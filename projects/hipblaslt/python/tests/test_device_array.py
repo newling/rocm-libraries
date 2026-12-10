@@ -429,3 +429,13 @@ def test_copy_to_host_refuses_an_array_that_exports_a_copy():
     plain = np.zeros(4, np.int32)
     dev.copy_to_host(plain)
     np.testing.assert_array_equal(plain, np.arange(4, dtype=np.int32))
+
+
+def test_empty_checks_its_shape_and_type():
+    with pytest.raises(ValueError, match="negative dimensions"):
+        c.DeviceArray.empty([2, -1], c.DataType.R_32F)
+    with pytest.raises(ValueError, match="more than 2\\^64 bytes"):
+        c.DeviceArray.empty([2**62, 4], c.DataType.R_32F)
+    with pytest.raises(ValueError, match="doesn't support DataType.R_4F_E2M1 yet"):
+        c.DeviceArray.empty([4], c.DataType.R_4F_E2M1)
+    assert c.DeviceArray.empty([0, 4], c.DataType.R_32F).nbytes == 0
