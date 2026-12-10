@@ -48,7 +48,7 @@ namespace TensileLite::Client::hostnumerics
         {
             if(!std::in_range<ptrdiff_t>(right))
                 return std::nullopt;
-            return roc::hostnumerics::detail::LayoutOffset::getOffsetMultiply(
+            return roc::hostnumerics::detail::getOffsetMultiply(
                 left, static_cast<ptrdiff_t>(right));
         }
 
@@ -87,13 +87,13 @@ namespace TensileLite::Client::hostnumerics
                                bool       mirror) -> std::optional<DescriptorFailure> {
                 if(!mirror || extent == 0)
                     return std::nullopt;
-                const auto delta = roc::hostnumerics::detail::LayoutOffset::getOffsetMultiply(
+                const auto delta = roc::hostnumerics::detail::getOffsetMultiply(
                     extent - 1, stride);
                 if(!delta)
                 {
                     return DescriptorFailure(DescriptorError::OffsetMultiplyOverflow);
                 }
-                offset = roc::hostnumerics::detail::LayoutOffset::getOffsetAdd(*offset, *delta);
+                offset = roc::hostnumerics::detail::getOffsetAdd(*offset, *delta);
                 if(!offset)
                 {
                     return DescriptorFailure(DescriptorError::OffsetAddOverflow);
@@ -353,7 +353,7 @@ namespace TensileLite::Client::hostnumerics
             const size_t alignment     = 8 / std::gcd<size_t>(8, bits);
             const size_t alignedOffset = static_cast<size_t>(lowerOffset) / alignment * alignment;
             const auto   byteOffset = getMultiply(alignedOffset / alignment, alignment * bits / 8);
-            const auto   rebasedOffset = roc::hostnumerics::detail::LayoutOffset::getOffsetAdd(
+            const auto   rebasedOffset = roc::hostnumerics::detail::getOffsetAdd(
                 layout.offset(), -static_cast<ptrdiff_t>(alignedOffset));
             if(!byteOffset || !rebasedOffset)
             {
@@ -385,7 +385,7 @@ namespace TensileLite::Client::hostnumerics
             {
                 return Unexpected(DescriptorFailure(DescriptorError::NullStorage));
             }
-            const auto offset = roc::hostnumerics::detail::LayoutOffset::getOffsetAdd(
+            const auto offset = roc::hostnumerics::detail::getOffsetAdd(
                 byteOffset, rebased->second);
             if(!offset)
             {

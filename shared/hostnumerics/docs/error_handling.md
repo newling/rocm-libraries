@@ -98,11 +98,10 @@ destination. The caller must select a policy whose domain includes the input
 values. Numerical conversion does not check these preconditions in either
 Debug or Release builds.
 
-The internal `detail/layout_offset.hpp` leaf checks borrowed extent, stride and
-coordinate spans without including Shape or Layout. It is tested alongside
-integer conversion with exceptions disabled and allocation attempts prohibited.
-Layout, Tensor and owning preparation still permit allocation exceptions.
-This split does not establish an exceptions-disabled build of the entire library.
+The internal `detail/layout_offset.hpp` header provides the overflow-checked
+`ptrdiff_t` multiply and add that Layout uses. It includes neither Shape nor
+Layout, so code that validates external strides and offsets before building a
+Layout can use the same checks.
 
 Fallible queries and factories use `get` names, including `getContiguousLayout`,
 `getElementBounds`, `getStorageBytesForLayout` and descriptor mappings. Their
