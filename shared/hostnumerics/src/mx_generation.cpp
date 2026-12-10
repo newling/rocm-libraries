@@ -355,8 +355,8 @@ MxStorage describeStorage(const Shape& shape, ScalarType dataType, ScalarType sc
     if (!std::in_range<ptrdiff_t>(shape[0]))
         throw std::runtime_error("MX first tensor dimension exceeds ptrdiff_t.");
     const auto ld = leadingDimension.value_or(static_cast<ptrdiff_t>(shape[0]));
-    if (ld < static_cast<ptrdiff_t>(shape[0]) || !std::in_range<size_t>(ld))
-        throw std::runtime_error("Invalid MX leading dimension.");
+    if (ld < static_cast<ptrdiff_t>(shape[0]))
+        throw std::runtime_error("MX leading dimension is less than the row count.");
     if (!isSupportedTypePair(dataType, scaleType))
         throw std::runtime_error("Unsupported MX data/scale scalar type combination.");
     return {Layout(shape, {1, ld}, 0),

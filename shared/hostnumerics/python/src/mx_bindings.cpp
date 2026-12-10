@@ -59,7 +59,15 @@ void registerMxBindings(nb::module_& module) {
         .def_rw("block_size", &MxGenerationOptions::blockSize)
         .def_rw("scale", &MxGenerationOptions::scale);
 
-    nb::class_<MxTensor>(module, "MxTensor")
+    nb::class_<MxTensor>(module, "MxTensor", R"doc(
+A rank-two block-scaled operand: packed data, its natural block scales, and the
+block axis and size that associate them.
+
+For a data coordinate (row, column), the scale coordinate is
+(column, row // block_size) when block_axis is 0, or
+(column // block_size, row) when block_axis is 1. A partial final block has
+its own scale. test_mx_storage.py fills an allocation independently.
+)doc")
         .def_static("allocate", &MxTensor::allocate, "shape"_a, "data_type"_a, "scale_type"_a,
                     "leading_dimension"_a, "block_axis"_a, "block_size"_a,
                     R"doc(
