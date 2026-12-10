@@ -118,8 +118,12 @@ _HELD_AFTER_FIRST_HANDLE = """
 
 
 def _held_after_first_handle(mode: str) -> int:
+    # The override skips the version check, so the failing path would never raise.
+    env = dict(os.environ)
+    env.pop("HIPBLASLT_PY_LIBRARY", None)
     r = subprocess.run(
         [sys.executable, "-c", textwrap.dedent(_HELD_AFTER_FIRST_HANDLE), mode],
+        env=env,
         capture_output=True,
         text=True,
         timeout=300,
