@@ -9,24 +9,18 @@
 #include <span>
 
 #include <roc/hostnumerics/comparison.hpp>
+#include <roc/hostnumerics/scalar_storage.hpp>
+#include <roc/hostnumerics/scalar_type.hpp>
 
 #include "prepared_scalar_storage.hpp"
 
 namespace roc::hostnumerics::detail {
 template <typename T>
 ComparisonValue typedComparisonValue(const T& value) {
-    if constexpr (requires {
-                      value.real();
-                      value.imag();
-                  }) {
-        return {
-            static_cast<double>(value.real()),
-            static_cast<double>(value.imag()),
-            true,
-        };
-    } else {
+    if constexpr (isComplexScalar<T>)
+        return {static_cast<double>(value.real()), static_cast<double>(value.imag()), true};
+    else
         return {static_cast<double>(value), 0.0, false};
-    }
 }
 
 template <typename Tag>

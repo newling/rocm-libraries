@@ -712,7 +712,8 @@ void testComparisonProgram() {
 }
 }  // namespace hostnumerics_test
 
-TEST(Comparison, ExactSentinelsDistinguishNanEncodingsInRangesAndTensorHoles) {
+// Tutorial. Check guarded storage using both the type default and an exact byte.
+TEST(SentinelTutorial, DistinguishesNanEncodingsInRangesAndTensorHoles) {
     using namespace roc::hostnumerics;
     constexpr std::byte positiveNan{0x7f}, negativeNan{0xff};
     const std::array bytes{negativeNan, negativeNan, positiveNan, positiveNan};
@@ -734,9 +735,6 @@ TEST(Comparison, ExactSentinelsDistinguishNanEncodingsInRangesAndTensorHoles) {
     EXPECT_EQ(holes.mismatches, 1u);
     ASSERT_EQ(holes.reportedMismatches.size(), 1u);
     EXPECT_EQ(holes.reportedMismatches[0].index, 1u);
-    EXPECT_TRUE(
-        checkUnwrittenSentinel(view.type(), bytes, 0, 4, SentinelRegion::Before, 0, std::nullopt)
-            .passed());
     const std::span<const std::byte> empty;
     EXPECT_THROW(checkUnwrittenSentinel(view.type(), bytes, 0, 0, SentinelRegion::Before, 0, empty),
                  std::runtime_error);
@@ -751,6 +749,9 @@ TEST(Comparison, ExactSentinelsSupportPackedAndMultibyteEncodings) {
     // Four six-bit codes 5, 6, 5, 6. The unused high bits of the supplied code are ignored.
     const std::array packed{std::byte{0x85}, std::byte{0x51}, std::byte{0x18}};
     const std::array code{std::byte{0xc5}};
+    const auto defaults =
+        checkUnwrittenSentinel(ScalarType::Float6E2M3, packed, 1, 3, SentinelRegion::After, 0);
+    EXPECT_EQ(defaults.mismatches, 3u);
     const auto codes = checkUnwrittenSentinel(ScalarType::Float6E2M3, packed, 1, 3,
                                               SentinelRegion::After, 0, code);
     EXPECT_EQ(codes.checked, 3u);
@@ -764,4 +765,16 @@ TEST(Comparison, ExactSentinelsSupportPackedAndMultibyteEncodings) {
     EXPECT_EQ(signedZero.mismatches, 1u);
     ASSERT_EQ(signedZero.reportedMismatches.size(), 1u);
     EXPECT_EQ(signedZero.reportedMismatches[0].index, 1u);
+}
+
+TEST(Comparison, RejectsInvalidTypesAndRangesBeforeReadingStorage) {
+    using namespace roc::hostnumerics;
+    const std::array bytes{std::byte{0}};
+    const auto check = [&](ScalarType type, size_t first, size_t count) {
+        return checkUnwrittenSentinel(type, bytes, first, count, SentinelRegion::After, 0);
+    };
+    EXPECT_THROW((void)check(ScalarType::Count, 0, 1), std::runtime_error);
+    EXPECT_THROW((void)check(ScalarType::Int4, std::numeric_limits<size_t>::max(), 1),
+                 std::runtime_error);
+    EXPECT_THROW((void)check(ScalarType::Int4, 1, 2), std::runtime_error);
 }
