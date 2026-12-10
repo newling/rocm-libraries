@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <roc/hostnumerics/comparison.hpp>
@@ -154,11 +155,21 @@ SentinelReport checkUnusedTensorStorage(
         detail::hasProvablyDistinctElementOffsets(layout))
         return {};
     std::vector<bool> used(allocatedElements, false);
-    layout.shape().forEachCoordinateLastDimensionFastest(
-        IndexRange::all(layout.shape().elementCount()),
-        [&](size_t, std::span<const size_t> coordinates) {
-            used[static_cast<size_t>(detail::preparedElementOffset(layout, coordinates))] = true;
-        });
+    if (bounds) {
+        const auto dimensions = layout.shape().dimensions();
+        const auto strides = layout.strides();
+        std::vector<size_t> extents(dimensions.begin(), dimensions.end());
+        // Coordinate zero visits every address along a broadcast axis.
+        for (size_t axis = 0; axis < extents.size(); ++axis)
+            if (strides[axis] == 0) extents[axis] = 1;
+        const Shape traversalShape(std::move(extents));
+        traversalShape.forEachCoordinateLastDimensionFastest(
+            IndexRange::all(traversalShape.elementCount()),
+            [&](size_t, std::span<const size_t> coordinates) {
+                used[static_cast<size_t>(detail::preparedElementOffset(layout, coordinates))] =
+                    true;
+            });
+    }
 
     return scanSentinels(logicalTensor.type(), logicalTensor.rawEncodedBackingStorage(), region,
                          maxReportedMismatches, allocatedElements, expectedEncoding,
