@@ -480,22 +480,15 @@ inline uint32_t hipblaslt_check_numerics_drain_handle(rocblaslt_handle handle)
         return 0u;
     const uint32_t window_hi
         = handle->check_numerics_call_id.load(std::memory_order_relaxed);
-    int prev_device = -1;
-    static_cast<void>(hipGetDevice(&prev_device));
-    if(prev_device != handle->device)
-        static_cast<void>(hipSetDevice(handle->device));
-    const uint32_t result
-        = hipblaslt_drain_check_numerics_window(handle->check_numerics_flag.get<uint32_t>(),
-                                                handle->check_numerics,
-                                                1u,
-                                                window_hi,
-                                                handle->check_numerics_scan_every,
-                                                handle->check_numerics_scan_from,
-                                                handle->check_numerics_scan_until,
-                                                "on-demand drain",
-                                                handle->check_numerics_stop_on_first,
-                                                &handle->check_numerics_short_circuit);
-    if(prev_device != -1 && prev_device != handle->device)
-        static_cast<void>(hipSetDevice(prev_device));
-    return result;
+    rocblaslt::DeviceGuard guard(handle->device);
+    return hipblaslt_drain_check_numerics_window(handle->check_numerics_flag.get<uint32_t>(),
+                                                 handle->check_numerics,
+                                                 1u,
+                                                 window_hi,
+                                                 handle->check_numerics_scan_every,
+                                                 handle->check_numerics_scan_from,
+                                                 handle->check_numerics_scan_until,
+                                                 "on-demand drain",
+                                                 handle->check_numerics_stop_on_first,
+                                                 &handle->check_numerics_short_circuit);
 }
