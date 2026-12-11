@@ -196,7 +196,7 @@ guidance documents that followed it.
 
 **Suite size.** The characterization half and the pure-unit half are roughly comparable in size, and
 together they run into the thousands of tests; a small minority are GPU-guarded and skip on a
-CPU-only runner. All of them run in four separate CI lanes (see
+CPU-only runner. Four CI lanes run the host tests, and only some of them run the GPU-guarded ones (see
 [Where these tests actually run](#where-these-tests-actually-run)).
 
 **Coverage expectation.** The enforced whole-project floor is `fail_under = 82` in
