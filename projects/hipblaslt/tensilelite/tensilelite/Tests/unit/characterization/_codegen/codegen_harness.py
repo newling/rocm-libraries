@@ -40,12 +40,16 @@ from toolchain_test_helpers import shared_assembler, shared_full_isa_info_map
 
 # --- assembly canonicalization ---------------------------------------------
 
-# The emitter tags branch/loop labels with a random 16-char [A-Z0-9] suffix
+# The emitter tags branch/loop labels with a random 16-char suffix
 # (e.g. ``label_NoBranch_T8JHFHKM7BO5OHXW``). That suffix is the *only* source
 # of run-to-run nondeterminism in the emitted text. We map each distinct random
 # token to a stable sequential id by first-appearance order, which preserves the
 # label<->reference correspondence while removing the randomness.
+# canonicalize_asm matches only [A-Z0-9] suffixes, which leaves the mixed-case
+# ones StinkyTofu produces (e.g. ``label_skipCBPreSignal_Yzf8ZJFhUGoivnOR``)
+# random; stable_labels renames those too.
 _RANDOM_LABEL_SUFFIX = re.compile(r"_[A-Z0-9]{16}\b")
+_ANY_LABEL_SUFFIX = re.compile(r"_[A-Za-z0-9]{16}(?![A-Za-z0-9])")
 
 # The WMMA matrix-reuse operand (`... matrix_a_reuse` / `matrix_b_reuse`) is a
 # performance hint whose *presence* is rendered from rocisa's internal MMA
@@ -76,6 +80,18 @@ def canonicalize_asm(text):
         return mapping[tok]
 
     return _RANDOM_LABEL_SUFFIX.sub(_repl, text)
+
+
+def stable_labels(src):
+    """Return ``src`` with every 16-char ``[A-Za-z0-9]`` suffix renamed ``_L{N}``
+    by first appearance.
+
+    Also renames fixed names that happen to end in 16 such characters, so use it
+    to compare two emits with each other, before ``canonicalize_asm``, rather
+    than against a golden.
+    """
+    ids = {}
+    return _ANY_LABEL_SUFFIX.sub(lambda m: ids.setdefault(m.group(0), f"_L{len(ids)}"), src)
 
 
 # --- toolchain / cap-map (cached) ------------------------------------------
