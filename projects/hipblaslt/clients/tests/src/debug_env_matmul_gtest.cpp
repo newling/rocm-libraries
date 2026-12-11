@@ -47,15 +47,6 @@ namespace
         return kBaseTimeoutSec * std::atoi(mult);
     }
 
-    // Sharding and report variables: the child runs every smoke matmul case and
-    // must not write its report over the parent's.
-    const std::vector<std::string> kGtestVariables = {"GTEST_SHARD_INDEX",
-                                                      "GTEST_TOTAL_SHARDS",
-                                                      "GTEST_SHARD_STATUS_FILE",
-                                                      "GTEST_OUTPUT",
-                                                      "GTEST_FILTER",
-                                                      "GTEST_LISTENER"};
-
     bool isAssignmentOf(const char* entry, std::vector<std::string> const& names)
     {
         for(auto const& name : names)
@@ -85,8 +76,7 @@ namespace
             return -1;
         }
 
-        std::vector<std::string> dropped = kGtestVariables;
-        dropped.insert(dropped.end(), unset.begin(), unset.end());
+        std::vector<std::string> dropped = unset;
         for(auto const& entry : set)
             dropped.push_back(entry.substr(0, entry.find('=')));
 
@@ -95,8 +85,11 @@ namespace
         owned.push_back("GTEST_LISTENER=NO_PASS_LINE_IN_LOG");
 
         std::vector<char*> envp;
+        // No GTEST_ variable reaches the child: it runs every smoke matmul case once,
+        // with none of the parent's sharding, repeats or filters, and must not write
+        // its report over the parent's.
         for(char** entry = environ; *entry; ++entry)
-            if(!isAssignmentOf(*entry, dropped))
+            if(std::strncmp(*entry, "GTEST_", 6) != 0 && !isAssignmentOf(*entry, dropped))
                 envp.push_back(*entry);
         for(auto& entry : owned)
             envp.push_back(entry.data());
