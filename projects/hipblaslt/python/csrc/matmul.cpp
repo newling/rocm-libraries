@@ -90,19 +90,30 @@ namespace
         return v;
     }
 
+    // Every epilogue that reads or writes AUX has this bit set (RELU_AUX, DRELU, GELU_AUX, DGELU,
+    // SWISH_AUX_EXT, CLAMP_AUX_EXT and their BIAS and BGRAD forms); test_matmul.py checks it
+    // against the bound names.
+    constexpr int32_t epilogue_aux_bit = 128;
+
     Problem problem_of(const MatmulDesc&   desc,
                        const MatrixLayout& a,
                        const MatrixLayout& b,
                        const MatrixLayout& c,
                        const MatrixLayout& d)
     {
+        const int32_t epilogue = desc_attr<int32_t>(desc, HIPBLASLT_MATMUL_DESC_EPILOGUE);
+        const int32_t aux_type
+            = (epilogue & epilogue_aux_bit)
+                  ? desc_attr<int32_t>(desc, HIPBLASLT_MATMUL_DESC_EPILOGUE_AUX_DATA_TYPE)
+                  : -1;
         Problem p = {{"TRANSA", desc_attr<int32_t>(desc, HIPBLASLT_MATMUL_DESC_TRANSA)},
                      {"TRANSB", desc_attr<int32_t>(desc, HIPBLASLT_MATMUL_DESC_TRANSB)},
-                     {"EPILOGUE", desc_attr<int32_t>(desc, HIPBLASLT_MATMUL_DESC_EPILOGUE)},
+                     {"EPILOGUE", epilogue},
                      {"A_SCALE_MODE", scale_mode(desc, HIPBLASLT_MATMUL_DESC_A_SCALE_MODE)},
                      {"B_SCALE_MODE", scale_mode(desc, HIPBLASLT_MATMUL_DESC_B_SCALE_MODE)},
                      {"the compute type", desc.compute_type()},
-                     {"the scale type", desc.scale_type()}};
+                     {"the scale type", desc.scale_type()},
+                     {"EPILOGUE_AUX_DATA_TYPE", aux_type}};
         const std::pair<const char*, const MatrixLayout*> layouts[]
             = {{"A", &a}, {"B", &b}, {"C", &c}, {"D", &d}};
         for(auto [name, l] : layouts)
@@ -121,11 +132,6 @@ namespace
         }
         return p;
     }
-
-    // Every epilogue that reads or writes AUX has this bit set (RELU_AUX, DRELU, GELU_AUX, DGELU,
-    // SWISH_AUX_EXT, CLAMP_AUX_EXT and their BIAS and BGRAD forms); test_matmul.py checks it
-    // against the bound names.
-    constexpr int32_t epilogue_aux_bit = 128;
 
     // For an epilogue that uses AUX with a batch stride of 0, hipBLASLt computes the AUX stride as
     // EPILOGUE_AUX_LD times D's columns, and the kernel takes it as uint32_t. (The setter limits

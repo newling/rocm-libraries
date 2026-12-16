@@ -1014,6 +1014,22 @@ def test_a_result_is_refused_after_a_scale_mode_changes(handle):
     _refused(handle, p, r, "A_SCALE_MODE has changed since")
 
 
+def test_a_result_is_refused_after_the_aux_type_changes(handle):
+    p = Problem(np.float16, 64, 64, 64)
+    aux = c.DeviceArray.empty([p.m * p.n], c.DataType.R_32F)
+    attr = c.MatmulDescAttr
+    p.desc.set_attribute(attr.EPILOGUE, c.Epilogue.GELU_AUX)
+    p.desc.set_attribute(attr.EPILOGUE_AUX_POINTER, aux.ptr)
+    p.desc.set_attribute(attr.EPILOGUE_AUX_LD, p.m)
+    p.desc.set_attribute(attr.EPILOGUE_AUX_BATCH_STRIDE, p.m * p.n)
+    p.desc.set_attribute(attr.EPILOGUE_AUX_DATA_TYPE, c.DataType.R_16F)
+    results = p.heuristic(handle)
+    if not results:
+        pytest.skip("no FP16 GELU_AUX solution on this GPU")
+    p.desc.set_attribute(attr.EPILOGUE_AUX_DATA_TYPE, c.DataType.R_32F)
+    _refused(handle, p, results[0], "EPILOGUE_AUX_DATA_TYPE has changed since")
+
+
 def test_beta_and_c_that_nearly_cancel_the_product(handle):
     # The error bound includes |beta * C|, so an answer near zero is still judged fairly.
     p = Problem(np.float32, 24, 16, 32, seed=21)
