@@ -994,10 +994,10 @@ def test_an_aux_stride_hipblaslt_would_compute_past_32_bits_is_refused(handle):
     # With a batch stride of 0, hipBLASLt uses AUX_LD times D's columns as the AUX stride, and
     # the kernel takes it as uint32_t. 2**31 times 16 columns would narrow to 0.
     p = Problem(np.float32, 16, 16, 16)
-    r = p.heuristic(handle)[0]
     p.desc.set_attribute(c.MatmulDescAttr.EPILOGUE_AUX_POINTER, p.dd.ptr)
     p.desc.set_attribute(c.MatmulDescAttr.EPILOGUE_AUX_LD, 2**31)
     # DEFAULT doesn't use AUX, so the attributes aren't read and the GEMM runs.
+    r = p.heuristic(handle)[0]
     p.check(p.run(handle, r))
     p.desc.set_attribute(c.MatmulDescAttr.EPILOGUE, c.Epilogue.GELU_AUX)
     with pytest.raises(ValueError, match="doesn't fit in the 32 bits the kernel takes"):
@@ -1012,6 +1012,30 @@ def test_a_result_is_refused_after_a_scale_mode_changes(handle):
     other = [m for m in c.ScaleMode if int(m) != 0][0]
     p.desc.set_attribute(c.MatmulDescAttr.A_SCALE_MODE, other)
     _refused(handle, p, r, "A_SCALE_MODE has changed since")
+
+
+def test_a_result_is_refused_after_the_aux_type_changes(handle):
+    # The kernel chosen for an FP16 AUX writes FP16 whatever EPILOGUE_AUX_DATA_TYPE says later:
+    # run with R_8I, it writes twice the bytes an int8 AUX holds. (aux has room for that.)
+    p = Problem(np.float16, 64, 48, 32)
+    aux = c.DeviceArray.empty([p.m * p.n], c.DataType.R_16F)
+    p.desc.set_attribute(c.MatmulDescAttr.EPILOGUE, c.Epilogue.GELU_AUX)
+    p.desc.set_attribute(c.MatmulDescAttr.EPILOGUE_AUX_POINTER, aux.ptr)
+    p.desc.set_attribute(c.MatmulDescAttr.EPILOGUE_AUX_LD, p.m)
+    p.desc.set_attribute(c.MatmulDescAttr.EPILOGUE_AUX_DATA_TYPE, c.DataType.R_16F)
+    results = p.heuristic(handle, 1)
+    if not results:
+        pytest.skip("no fp16 GELU_AUX solution on this GPU")
+    p.desc.set_attribute(c.MatmulDescAttr.EPILOGUE_AUX_DATA_TYPE, c.DataType.R_8I)
+    _refused(handle, p, results[0], "EPILOGUE_AUX_DATA_TYPE has changed since")
+
+
+def test_a_result_is_refused_after_the_compute_input_type_changes(handle):
+    # A kernel chosen for float32 inputs ignores a compute input type set afterwards.
+    p = Problem(np.float32, 16, 16, 16)
+    r = p.heuristic(handle)[0]
+    p.desc.set_attribute(c.MatmulDescAttr.COMPUTE_INPUT_TYPE_A_EXT, c.DataType.R_16F)
+    _refused(handle, p, r, "COMPUTE_INPUT_TYPE_A_EXT has changed since")
 
 
 def test_beta_and_c_that_nearly_cancel_the_product(handle):

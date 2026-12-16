@@ -9,6 +9,8 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <string>
+#include <vector>
 
 namespace hipblaslt_py
 {
@@ -100,6 +102,13 @@ namespace hipblaslt_py
         hipblasComputeType_t  compute_type_;
         hipDataType           scale_type_;
     };
+
+    // Every attribute in the bindings' descriptor table, in the table's order, as one number: an
+    // integer as itself, a float32 as its bits, and a pointer only as whether it's set. An
+    // attribute this hipBLASLt can't read back is -1. With `names`, also appends each one's name
+    // ("X", or "whether X is set" for a pointer), which needs the GIL.
+    std::vector<int64_t> matmul_desc_values(const MatmulDesc&         d,
+                                            std::vector<std::string>* names = nullptr);
 
     class MatrixLayout
     {

@@ -25,6 +25,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace nb = nanobind;
 
@@ -551,6 +552,54 @@ namespace
             "Read an attribute back, as its C type (or enum member) says.");
     }
 } // namespace
+
+std::vector<int64_t> hipblaslt_py::matmul_desc_values(const MatmulDesc&         d,
+                                                      std::vector<std::string>* names)
+{
+    std::vector<int64_t> out;
+    for(const auto& [attr, t] : matmul_desc_types())
+    {
+        if(names)
+        {
+            std::string name = nb::cast<std::string>(nb::cast(attr).attr("name"));
+            names->push_back(t.kind == Kind::PTR ? "whether " + name + " is set" : name);
+        }
+        alignas(8) std::array<unsigned char, 8> buf{};
+        size_t                                  written = 0;
+        auto                                    status  = hipblasLtMatmulDescGetAttribute(
+            d.raw(), attr, buf.data(), kind_size(t.kind), &written);
+        int64_t v = -1;
+        if(status != HIPBLAS_STATUS_INVALID_VALUE)
+        {
+            check_status(status, "hipblasLtMatmulDescGetAttribute");
+            auto get = [&](auto x) {
+                std::memcpy(&x, buf.data(), sizeof(x));
+                return x;
+            };
+            switch(t.kind)
+            {
+            case Kind::I32:
+                v = get(int32_t{});
+                break;
+            case Kind::U32:
+            case Kind::F32:
+                v = get(uint32_t{});
+                break;
+            case Kind::I64:
+                v = get(int64_t{});
+                break;
+            case Kind::U64:
+                v = static_cast<int64_t>(get(uint64_t{}));
+                break;
+            case Kind::PTR:
+                v = get(static_cast<void*>(nullptr)) != nullptr;
+                break;
+            }
+        }
+        out.push_back(v);
+    }
+    return out;
+}
 
 void init_descriptors(nb::module_& m)
 {

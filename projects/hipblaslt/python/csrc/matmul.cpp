@@ -45,11 +45,18 @@ namespace
         std::optional<int> heuristic_rank;
     };
 
-    // The problem heuristic() chose a solution for: the descriptor's settings a solution is built
-    // around, and each layout's type, order, shape and strides. A solution can rely on any of
-    // them, including the sizes, so a result can't be reused after one changes. Each value is
-    // named, so a refusal can say which one changed.
-    using Problem = std::vector<std::pair<std::string, int64_t>>;
+    // The problem heuristic() chose a solution for: every descriptor attribute (a pointer only as
+    // whether it's set), the handle's device, and each layout's type, order, shape and strides.
+    // hipBLASLt runs a generated kernel without checking that it still fits the problem, and a
+    // solution can rely on any of these (one chosen for an FP16 AUX writes FP16 whatever
+    // EPILOGUE_AUX_DATA_TYPE says later), so a result can't be reused after one changes.
+    struct Problem
+    {
+        std::vector<int64_t> values;
+        // Each value's name, so a refusal can say which one changed. matmul() compares only the
+        // values, so it leaves these empty.
+        std::vector<std::string> names;
+    };
 
     struct HeuristicResult
     {
@@ -92,71 +99,37 @@ namespace
         return held;
     }
 
-    // Whether a pointer attribute is set: 1 or 0, or -1 for a hipBLASLt that can't read it back
-    // (before #16990).
-    int64_t pointer_set(const MatmulDesc& desc, hipblasLtMatmulDescAttributes_t attr)
-    {
-        void*  v       = nullptr;
-        size_t written = 0;
-        auto   status  = hipblasLtMatmulDescGetAttribute(desc.raw(), attr, &v, sizeof(v), &written);
-        if(status == HIPBLAS_STATUS_INVALID_VALUE)
-            return -1;
-        check_status(status, "hipblasLtMatmulDescGetAttribute");
-        return v != nullptr;
-    }
-
-    // hipBLASLt can't read a scale mode back until one has been set, so that reads as -1.
-    int64_t scale_mode(const MatmulDesc& desc, hipblasLtMatmulDescAttributes_t attr)
-    {
-        int32_t v       = 0;
-        size_t  written = 0;
-        auto    status = hipblasLtMatmulDescGetAttribute(desc.raw(), attr, &v, sizeof(v), &written);
-        if(status == HIPBLAS_STATUS_INVALID_VALUE)
-            return -1;
-        check_status(status, "hipblasLtMatmulDescGetAttribute");
-        return v;
-    }
-
     Problem problem_of(const Handle&       handle,
                        const MatmulDesc&   desc,
                        const MatrixLayout& a,
                        const MatrixLayout& b,
                        const MatrixLayout& c,
-                       const MatrixLayout& d)
+                       const MatrixLayout& d,
+                       bool                named)
     {
-        Problem p = {{"TRANSA", desc_attr<int32_t>(desc, HIPBLASLT_MATMUL_DESC_TRANSA)},
-                     {"TRANSB", desc_attr<int32_t>(desc, HIPBLASLT_MATMUL_DESC_TRANSB)},
-                     {"EPILOGUE", desc_attr<int32_t>(desc, HIPBLASLT_MATMUL_DESC_EPILOGUE)},
-                     {"A_SCALE_MODE", scale_mode(desc, HIPBLASLT_MATMUL_DESC_A_SCALE_MODE)},
-                     {"B_SCALE_MODE", scale_mode(desc, HIPBLASLT_MATMUL_DESC_B_SCALE_MODE)},
-                     {"whether A_SCALE_POINTER is set",
-                      pointer_set(desc, HIPBLASLT_MATMUL_DESC_A_SCALE_POINTER)},
-                     {"whether B_SCALE_POINTER is set",
-                      pointer_set(desc, HIPBLASLT_MATMUL_DESC_B_SCALE_POINTER)},
-                     {"whether C_SCALE_POINTER is set",
-                      pointer_set(desc, HIPBLASLT_MATMUL_DESC_C_SCALE_POINTER)},
-                     {"whether D_SCALE_POINTER is set",
-                      pointer_set(desc, HIPBLASLT_MATMUL_DESC_D_SCALE_POINTER)},
-                     {"whether AMAX_D_POINTER is set",
-                      pointer_set(desc, HIPBLASLT_MATMUL_DESC_AMAX_D_POINTER)},
-                     {"the device", handle.device()},
-                     {"the compute type", desc.compute_type()},
-                     {"the scale type", desc.scale_type()}};
+        Problem p;
+        p.values = matmul_desc_values(desc, named ? &p.names : nullptr);
+        auto add = [&](const std::string& name, int64_t v) {
+            p.values.push_back(v);
+            if(named)
+                p.names.push_back(name);
+        };
+        add("the device", handle.device());
+        add("the compute type", desc.compute_type());
+        add("the scale type", desc.scale_type());
         const std::pair<const char*, const MatrixLayout*> layouts[]
             = {{"A", &a}, {"B", &b}, {"C", &c}, {"D", &d}};
         for(auto [name, l] : layouts)
         {
             const std::string of = std::string(name) + "'s ";
-            p.emplace_back(of + "type", layout_attr<uint32_t>(*l, HIPBLASLT_MATRIX_LAYOUT_TYPE));
-            p.emplace_back(of + "order", layout_attr<int32_t>(*l, HIPBLASLT_MATRIX_LAYOUT_ORDER));
-            p.emplace_back(of + "rows", layout_attr<uint64_t>(*l, HIPBLASLT_MATRIX_LAYOUT_ROWS));
-            p.emplace_back(of + "columns", layout_attr<uint64_t>(*l, HIPBLASLT_MATRIX_LAYOUT_COLS));
-            p.emplace_back(of + "leading dimension",
-                           layout_attr<int64_t>(*l, HIPBLASLT_MATRIX_LAYOUT_LD));
-            p.emplace_back(of + "batch count",
-                           layout_attr<int32_t>(*l, HIPBLASLT_MATRIX_LAYOUT_BATCH_COUNT));
-            p.emplace_back(of + "batch stride",
-                           layout_attr<int64_t>(*l, HIPBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET));
+            add(of + "type", layout_attr<uint32_t>(*l, HIPBLASLT_MATRIX_LAYOUT_TYPE));
+            add(of + "order", layout_attr<int32_t>(*l, HIPBLASLT_MATRIX_LAYOUT_ORDER));
+            add(of + "rows", layout_attr<uint64_t>(*l, HIPBLASLT_MATRIX_LAYOUT_ROWS));
+            add(of + "columns", layout_attr<uint64_t>(*l, HIPBLASLT_MATRIX_LAYOUT_COLS));
+            add(of + "leading dimension", layout_attr<int64_t>(*l, HIPBLASLT_MATRIX_LAYOUT_LD));
+            add(of + "batch count", layout_attr<int32_t>(*l, HIPBLASLT_MATRIX_LAYOUT_BATCH_COUNT));
+            add(of + "batch stride",
+                layout_attr<int64_t>(*l, HIPBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET));
         }
         return p;
     }
@@ -245,7 +218,7 @@ namespace
                                                         &returned));
         std::vector<HeuristicResult> out;
         int                          dropped = 0;
-        Problem                      problem = problem_of(handle, desc, a, b, c, d);
+        Problem                      problem = problem_of(handle, desc, a, b, c, d, true);
         for(int i = 0; i < returned; ++i)
         {
             if(raw[i].state != HIPBLAS_STATUS_SUCCESS)
@@ -663,13 +636,14 @@ namespace
         check_aux_stride(desc, ld, "matmul");
         if(result.problem)
         {
-            Problem now = problem_of(handle, desc, la, lb, lc, ld);
-            for(size_t i = 0; i < now.size(); ++i)
-                if(now[i].second != (*result.problem)[i].second)
+            const Problem& then = *result.problem;
+            Problem        now  = problem_of(handle, desc, la, lb, lc, ld, false);
+            for(size_t i = 0; i < now.values.size(); ++i)
+                if(now.values[i] != then.values[i])
                     throw nb::value_error(
                         (std::string("matmul: this result is from heuristic() for a different "
                                      "problem: ")
-                         + now[i].first + " has changed since; ask heuristic() again")
+                         + then.names[i] + " has changed since; ask heuristic() again")
                             .c_str());
         }
         size_t have = workspace ? workspace->nbytes() : 0;
