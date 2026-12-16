@@ -82,18 +82,23 @@ namespace hipblaslt_py
 
     hipblasStatus_t Handle::release() noexcept
     {
-        if(!h_)
+        auto h = std::exchange(h_, nullptr);
+        if(!h)
             return HIPBLAS_STATUS_SUCCESS;
-        hipblasStatus_t status = hipblasLtDestroy(h_);
-        h_                     = nullptr;
+        // Mark the handle closed before releasing the GIL. Destroy frees device memory and can
+        // wait for a Python callback on another stream to finish.
+        hipblasStatus_t status;
+        {
+            nb::gil_scoped_release release;
+            status = hipblasLtDestroy(h);
+        }
         --live_handles;
         return status;
     }
 
     void Handle::close()
     {
-        // Wait for a matmul using the handle without the GIL, then destroy it with the GIL held,
-        // so no other call (which needs the GIL) can be using it either.
+        // Wait for a matmul using the handle without blocking its return to Python.
         std::unique_lock<std::mutex> lock(busy_, std::defer_lock);
         {
             nb::gil_scoped_release release;

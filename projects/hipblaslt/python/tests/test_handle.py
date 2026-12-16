@@ -146,6 +146,42 @@ def test_handle_as_a_context_manager():
 
 
 @pytest.mark.gpu
+def test_close_allows_a_python_callback_to_finish():
+    # Use a fresh process because a close that holds the GIL can block indefinitely.
+    code = """
+        import ctypes as ct
+        import threading
+        import time
+        import hipblaslt
+
+        hip = ct.CDLL(hipblaslt.library.hip_runtime)
+        handle = hipblaslt._core.Handle()
+        stream = ct.c_void_p()
+        assert hip.hipStreamCreateWithFlags(ct.byref(stream), 1) == 0
+        entered = threading.Event()
+
+        @ct.CFUNCTYPE(None, ct.c_void_p)
+        def callback(_):
+            entered.set()
+            time.sleep(0.5)
+
+        assert hip.hipLaunchHostFunc(stream, callback, None) == 0
+        assert entered.wait(5)
+        handle.close()
+        assert handle.closed
+        assert hip.hipStreamSynchronize(stream) == 0
+        assert hip.hipStreamDestroy(stream) == 0
+        """
+    r = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(code)],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.gpu
 def test_a_failed_destroy_is_reported_and_the_handle_released():
     # hipblasLtDestroy refuses during a global-mode stream capture. close() says so, and the
     # handle is gone either way, since the call consumes it.
