@@ -57,7 +57,7 @@
 
 #include <gtest/gtest-spi.h>
 
-#if defined(HIPBLASLT_TEST_XCD_OVERRIDE) && HIP_VERSION_MAJOR >= 7
+#if defined(HIPBLASLT_TEST_XCD_OVERRIDE)
 #include <dlfcn.h>
 
 namespace
@@ -1921,7 +1921,7 @@ namespace
         checkHybridScheduling(properties, device, false);
     }
 
-#if defined(HIPBLASLT_TEST_XCD_OVERRIDE) && HIP_VERSION_MAJOR >= 7
+#if defined(HIPBLASLT_TEST_XCD_OVERRIDE)
     TEST(ClientSchedulingHybrid, smoke_RejectsWorkStealingWithFourXcds)
     {
         int             device = 0;
