@@ -57,28 +57,6 @@
 
 #include <gtest/gtest-spi.h>
 
-#if defined(HIPBLASLT_TEST_XCD_OVERRIDE)
-#include <dlfcn.h>
-
-namespace
-{
-    constexpr char mockFourXcds[] = "HIPBLASLT_TEST_MOCK_FOUR_XCDS";
-}
-
-extern "C" hipError_t hipDeviceGetAttribute(int* value, hipDeviceAttribute_t attribute, int device)
-{
-    if(attribute == hipDeviceAttributeNumberOfXccs && std::getenv(mockFourXcds))
-    {
-        *value = 4;
-        return hipSuccess;
-    }
-
-    static const auto real = reinterpret_cast<decltype(&hipDeviceGetAttribute)>(
-        dlsym(RTLD_NEXT, "hipDeviceGetAttribute"));
-    return real ? real(value, attribute, device) : hipErrorNotInitialized;
-}
-#endif
-
 namespace
 {
     TEST(MatmulInitialization, pre_checkin_mixed_infinities_reject_integer_storage)
@@ -1921,7 +1899,6 @@ namespace
         checkHybridScheduling(properties, device, false);
     }
 
-#if defined(HIPBLASLT_TEST_XCD_OVERRIDE)
     TEST(ClientSchedulingHybrid, smoke_RejectsWorkStealingWithFourXcds)
     {
         int             device = 0;
@@ -1930,6 +1907,18 @@ namespace
         ASSERT_EQ(hipGetDeviceProperties(&properties, device), hipSuccess);
         if(std::string(properties.gcnArchName).find("gfx950") != 0)
             GTEST_SKIP() << "requires the gfx950 BF16 Hybrid kernels";
+
+        // hip_xcd_query_override.cpp reports four XCDs while this variable is
+        // set. Builds without it run the check only on a device that really
+        // reports four.
+        constexpr char mockFourXcds[] = "HIPBLASLT_TEST_MOCK_FOUR_XCDS";
+        {
+            test_env::ScopedEnv xcdOverride(mockFourXcds, "1");
+            int                 xcds = 0;
+            if(hipDeviceGetAttribute(&xcds, hipDeviceAttributeNumberOfXccs, device) != hipSuccess
+               || xcds != 4)
+                GTEST_SKIP() << "this build cannot report four XCDs to hipBLASLt";
+        }
 
         // Start a fresh process so the mocked topology does not affect a cached
         // device or any other test. The regression never launches a kernel.
@@ -1948,7 +1937,6 @@ namespace
             ::testing::ExitedWithCode(EXIT_SUCCESS),
             "");
     }
-#endif
 
     using BenchCase = std::tuple<bool, bool, int, hipblasLtStreamKTileSchedulingMode_t>;
     class BenchScheduling : public ::testing::TestWithParam<BenchCase>

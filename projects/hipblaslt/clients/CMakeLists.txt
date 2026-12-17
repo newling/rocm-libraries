@@ -289,14 +289,15 @@ if(BUILD_TESTING OR HIPBLASLT_BUILD_TESTING)
             GTest::gtest_main
     )
 
-    # Let the Hybrid regression override the HIP XCD query in its child process.
+    # Let the Hybrid regression report four XCDs to hipBLASLt. Other builds skip
+    # it unless the device reports four.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND HIPBLASLT_BUILD_SHARED_LIBS)
         include(CheckLinkerFlag)
         check_linker_flag(CXX "LINKER:--export-dynamic-symbol=hipDeviceGetAttribute"
             HIPBLASLT_TEST_CAN_EXPORT_XCD_QUERY)
         if(HIPBLASLT_TEST_CAN_EXPORT_XCD_QUERY)
-            set_property(SOURCE tests/src/matmul_gtest.cpp APPEND PROPERTY
-                COMPILE_DEFINITIONS HIPBLASLT_TEST_XCD_OVERRIDE)
+            target_sources(hipblaslt-test PRIVATE
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/src/hip_xcd_query_override.cpp")
             target_link_options(hipblaslt-test PRIVATE
                 "LINKER:--export-dynamic-symbol=hipDeviceGetAttribute")
         endif()

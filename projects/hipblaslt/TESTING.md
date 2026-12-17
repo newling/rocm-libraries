@@ -348,6 +348,7 @@ the packed scheduling-mode bit after successful initialization with both overloa
 whose XCD count does not match the compiled work-stealing queue count, it checks that support
 and initialization reject work stealing but still accept static scheduling. The Linux shared build
 also checks that rejection on gfx950 by reporting four XCDs to hipBLASLt in a fresh test process.
+Other builds skip that check unless the device reports four XCDs.
 These checks do not launch a kernel. The `smoke_` names include them in the quick shared CI lane.
 
 Each YAML case validates against a CPU reference computation with tolerance checks, so a failure means a
