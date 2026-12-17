@@ -1539,10 +1539,10 @@ namespace
                 GTEST_SKIP() << gfx950Kernel << " is a gfx950 kernel";
             const int computeUnits = currentCUCount();
             ASSERT_NE(computeUnits, 0)
-                << "TensileLite cannot describe this gfx950, so the test cannot tell whether "
-                   "the skinny-kernel logic applies";
+                << "Cannot determine the gfx950 device's CU count for " << gfx950Kernel;
             if(computeUnits != 256)
-                GTEST_SKIP() << gfx950Kernel << " ships only in the 256-CU gfx950 logic";
+                GTEST_SKIP() << gfx950Kernel << " is tested with the 256-CU gfx950 library logic. "
+                             << "This device reports " << computeUnits << " CUs";
 
             RowUniformityHarness harness(problem);
             prepare(harness);
@@ -1570,10 +1570,10 @@ namespace
                 GTEST_SKIP() << gfx950Kernel << " is a gfx950 kernel";
             const int computeUnits = currentCUCount();
             ASSERT_NE(computeUnits, 0)
-                << "TensileLite cannot describe this gfx950, so the test cannot tell whether "
-                   "the skinny-kernel logic applies";
+                << "Cannot determine the gfx950 device's CU count for " << gfx950Kernel;
             if(computeUnits != 256)
-                GTEST_SKIP() << gfx950Kernel << " ships only in the 256-CU gfx950 logic";
+                GTEST_SKIP() << gfx950Kernel << " is tested with the 256-CU gfx950 library logic. "
+                             << "This device reports " << computeUnits << " CUs";
 
             RowUniformityHarness harness(problem);
             prepare(harness, /*requireOrderSensitiveFill=*/false);
