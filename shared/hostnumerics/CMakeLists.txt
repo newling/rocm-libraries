@@ -69,6 +69,9 @@ set_target_properties(hostnumerics-core
 add_library(hostnumerics STATIC
     src/axis_reduction.cpp
     src/block_dequantization.cpp
+    src/comparison.cpp
+    src/comparison_accumulator.cpp
+    src/comparison_common.cpp
     src/comparison_metrics.cpp
     src/mx.cpp
     src/comparison_sentinel.cpp

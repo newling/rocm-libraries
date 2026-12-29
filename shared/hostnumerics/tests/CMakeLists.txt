@@ -51,6 +51,14 @@ gtest_discover_tests(
     TEST_PREFIX "hostnumerics."
 )
 
+add_executable(hostnumerics-comparison-tests comparison_test.cpp comparison_metrics_test.cpp)
+target_link_libraries(hostnumerics-comparison-tests PRIVATE roc::hostnumerics GTest::gtest_main)
+gtest_discover_tests(
+    hostnumerics-comparison-tests
+    DISCOVERY_MODE PRE_TEST
+    TEST_PREFIX "hostnumerics."
+)
+
 add_executable(hostnumerics-two-of-four-metadata-tests two_of_four_metadata_test.cpp)
 target_link_libraries(hostnumerics-two-of-four-metadata-tests
     PRIVATE roc::hostnumerics GTest::gtest_main)

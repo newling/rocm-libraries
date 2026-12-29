@@ -1,0 +1,73 @@
+// Copyright Advanced Micro Devices, Inc., or its affiliates.
+// SPDX-License-Identifier: MIT
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <functional>
+#include <set>
+#include <stdexcept>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <roc/hostnumerics/shape.hpp>
+
+#include "layout_iteration.hpp"
+
+namespace roc::hostnumerics::detail {
+// A validated logical selection and the order in which its flat indices are interpreted.
+// Ranges stay compact. Irregular sets are kept as a sorted table of indices.
+class IndexSelection {
+   public:
+    IndexSelection(const Shape& shape, IndexRange range, Permutation order)
+        : m_order(std::move(order)), m_indices(range) {
+        validateCoordinateSelection(range, m_order, shape.rank(), shape.elementCount());
+    }
+
+    IndexSelection(const Shape& shape, const std::set<size_t>& indices, Permutation order)
+        : m_order(std::move(order)), m_indices(IndexRange::all(0)) {
+        validateShapeOrder(m_order, shape.rank());
+        if (indices.empty()) return;
+        const size_t first = *indices.begin();
+        const size_t last = *indices.rbegin();
+        if (last >= shape.elementCount())
+            throw std::runtime_error("Explicit index exceeds logical element count.");
+        if (last - first == indices.size() - 1)
+            m_indices = IndexRange(first, last + 1, 1);
+        else
+            m_indices.emplace<std::vector<size_t>>(indices.begin(), indices.end());
+    }
+
+    const Permutation& order() const noexcept {
+        return m_order;
+    }
+
+    const IndexRange* asRange() const noexcept {
+        return std::get_if<IndexRange>(&m_indices);
+    }
+
+    template <size_t N, typename Function>
+    void forEachRun(const std::array<const Layout*, N>& layouts, Function&& function) const {
+        // Share the traversal across codecs. The callback is synchronous and borrowed per run.
+        visitRuns<N>(layouts, std::ref(function));
+    }
+
+   private:
+    template <size_t N>
+    void visitRuns(const std::array<const Layout*, N>& layouts,
+                   const std::function<void(const OffsetRun<N>&)>& function) const {
+        if (const auto* range = asRange())
+            return forEachOffsetRun(layouts, m_order, *range, function);
+        const Shape& shape = traversalShape(layouts);
+        const auto& indices = std::get<std::vector<size_t>>(m_indices);
+        validateCoordinateSelection(indices, m_order, shape.rank(), shape.elementCount());
+        for (size_t index : indices)
+            function(OffsetRun<N>{runOrigins(layouts, m_order.entries(), index), index, 1, 1});
+    }
+
+    Permutation m_order;
+    std::variant<IndexRange, std::vector<size_t>> m_indices;
+};
+}  // namespace roc::hostnumerics::detail
