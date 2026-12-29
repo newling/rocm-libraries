@@ -2599,7 +2599,7 @@ PARENT_ARGV = [
 ]
 
 
-def _spawnedCommands(monkeypatch, groups, argv=PARENT_ARGV, requestedJobs=-1):
+def _spawnedCommands(monkeypatch, groups, argv=PARENT_ARGV, requestedJobs=-1, budget=128):
     """The argv and environment of every child _buildGroupsSeparately starts.
 
     ``requestedJobs`` is the parsed ``CpuThreads``; -1 is its default, meaning
@@ -2625,7 +2625,7 @@ def _spawnedCommands(monkeypatch, groups, argv=PARENT_ARGV, requestedJobs=-1):
     monkeypatch.setattr(Run.sys, "argv", ["tensilelite", "create-library"] + argv)
     monkeypatch.setattr(Run.subprocess, "Popen", _popen)
     # Pinned so the job split is the machine-independent part of the arithmetic.
-    monkeypatch.setattr(Run, "_cpuCount", lambda: 128)
+    monkeypatch.setattr(Run, "_cpuCount", lambda: budget)
     Run._buildGroupsSeparately(groups, requestedJobs, argv)
     return spawned
 
@@ -2719,6 +2719,52 @@ def test_the_requested_parallelism_is_split_across_the_groups(monkeypatch):
     for cmd, _ in spawned:
         assert "--jobs=32" in cmd
         assert "--jobs=64" not in cmd
+
+
+@pytest.mark.parametrize(
+    "adapter,budget,memory_gib,requested,expected",
+    [
+        ("therock-ci", 80, 309, -1, (26, 54)),
+        (None, 80, 309, -1, (40, 40)),
+        ("therock-ci", 80, 308, -1, (40, 40)),
+        ("therock-ci", 80, None, -1, (40, 40)),
+        ("therock-ci", 64, 309, -1, (32, 32)),
+        ("therock-ci", 80, 309, 24, (12, 12)),
+        ("therock-ci", 80, 309, 0, (0, 0)),
+    ],
+)
+def test_weighted_split_trial_on_therock(monkeypatch, adapter, budget, memory_gib, requested, expected):
+    from tensilelite.create_library import run as Run
+
+    if adapter is None:
+        monkeypatch.delenv("TENSILELITE_ROCM_ADAPTER", raising=False)
+    else:
+        monkeypatch.setenv("TENSILELITE_ROCM_ADAPTER", adapter)
+    limit = None if memory_gib is None else memory_gib * 2**30
+    monkeypatch.setattr(Run, "_cgroupMemoryLimit", lambda: limit)
+    spawned = _spawnedCommands(
+        monkeypatch, [[GFX1250_STRICT], [GFX1250]], requestedJobs=requested, budget=budget
+    )
+
+    assert [cmd[-1] for cmd, _ in spawned] == [f"--jobs={jobs}" for jobs in expected]
+
+
+@pytest.mark.parametrize(
+    "groups,expected",
+    [
+        ([[GFX1250], [GFX1250_STRICT]], [54, 26]),
+        ([[GFX1250, "gfx942"], [GFX1250_STRICT]], [53, 26]),
+        ([[GFX1250 + ":xnack+"], [GFX1250_STRICT]], [40, 40]),
+    ],
+)
+def test_weighted_split_trial_targets(monkeypatch, groups, expected):
+    from tensilelite.create_library import run as Run
+
+    monkeypatch.setenv("TENSILELITE_ROCM_ADAPTER", "therock-ci")
+    monkeypatch.setattr(Run, "_cgroupMemoryLimit", lambda: 309 * 2**30)
+    spawned = _spawnedCommands(monkeypatch, groups, budget=80)
+
+    assert [cmd[-1] for cmd, _ in spawned] == [f"--jobs={jobs}" for jobs in expected]
 
 
 def test_the_larger_group_gets_the_larger_share(monkeypatch):

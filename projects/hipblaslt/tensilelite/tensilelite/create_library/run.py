@@ -71,6 +71,7 @@ from ..Common import (
 from ..Common.Architectures import archNamesByIsa, architectureMap, baseArchName, compilerTargetOf, gfxToIsa, isaCollisionFreeGroups, isaToGfx, splitArchsFromPredicates, filterLogicFilesByPredicates, expandAllArchitectures, steppingArchOf
 from ..Common.Capabilities import applyArchCapOverrides, makeIsaInfoMap
 from ..Common.GlobalParameters import assignGlobalParameters, globalParameters
+from ..Common.Parallel import _cgroupMemoryLimit
 from ..Common.TimingInstrumentation import timing_context
 from ..SolutionStructs.Naming import RegisterAllocationMerges, getKernelCompileKey, \
     getKernelFileBase, getKeyNoInternalArgs, getKernelNameMin
@@ -1736,7 +1737,7 @@ def _jobsPerGroup(requested: int, groups: List[List[str]]) -> List[int]:
     The groups build concurrently, so passing the count through unchanged would
     spend it per group rather than across them.
 
-    Shared in proportion to each group's architecture count, not evenly: a second
+    By default, shared in proportion to each group's architecture count: a second
     group exists because one stepping collided, leaving it holding one
     architecture and the other holding the rest. An even split would run the
     large group at half speed and idle half the machine once the small one ends.
@@ -1750,6 +1751,15 @@ def _jobsPerGroup(requested: int, groups: List[List[str]]) -> List[int]:
     if requested == 0:
         return [0] * len(groups)
     total = _cpuCount() if requested < 0 else min(_cpuCount(), requested)
+    # Limit the trial for ROCm/rocm-libraries#17910 to the sampled TheRock runner shape.
+    # The heavier base kernels can raise peak usage even at the same job count.
+    if (
+        total == 80
+        and os.environ.get("TENSILELITE_ROCM_ADAPTER") == "therock-ci"
+        and sorted(groups) == [["gfx1250"], ["gfx1250-strict"]]
+        and (_cgroupMemoryLimit() or 0) >= 309 * 2**30
+    ):
+        return [54 if group == ["gfx1250"] else 26 for group in groups]
     archCount = sum(len(g) for g in groups) or 1
     return [max(1, total * len(g) // archCount) for g in groups]
 
