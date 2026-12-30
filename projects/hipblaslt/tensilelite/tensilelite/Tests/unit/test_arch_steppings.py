@@ -2448,6 +2448,8 @@ def test_generate_logic_data_writes_the_group_scoped_match_table(monkeypatch, tm
 
     sibling_table = tmp_path / f"MatchTable_{GFX1250_STRICT}.yaml"
     sibling_table.write_text("{}\n")
+    reference_table = tmp_path / "MatchTable_reference.yaml"
+    reference_table.write_text("0: [reference_logic.yaml, 4]\n")
     _run_group(GFX1250, [_fake_parsed(GFX1250, "gfx1250_logic.yaml", 7)])
     assert sibling_table.is_file()
     _run_group(GFX1250_STRICT, [_fake_parsed(GFX1250_STRICT, "gfx1250_strict_logic.yaml", 3)])
@@ -2468,6 +2470,7 @@ def test_generate_logic_data_writes_the_group_scoped_match_table(monkeypatch, tm
     )
     assert written == {"MatchTable": {0: ["solo_strict.yaml", 1]}}
     assert not sibling_table.exists()
+    assert reference_table.read_text() == "0: [reference_logic.yaml, 4]\n"
 
     written.clear()
     _run_group(GFX1250_STRICT, [], gen_sol_table=False)
@@ -2477,8 +2480,7 @@ def test_generate_logic_data_writes_the_group_scoped_match_table(monkeypatch, tm
 def test_multi_group_parent_cleans_stale_match_tables_only_when_gen_sol_table(
     monkeypatch, tmp_path
 ):
-    """main() removes stale MatchTable_*.yaml before multi-group dispatch only
-    when GenSolTable=True."""
+    """Only a build that generates tables removes stale stepping tables."""
     from tensilelite.create_library import run as Run
 
     monkeypatch.chdir(tmp_path)
@@ -2508,10 +2510,13 @@ def test_multi_group_parent_cleans_stale_match_tables_only_when_gen_sol_table(
 
     stale = tmp_path / f"MatchTable_{GFX1250_STRICT}.yaml"
     stale.write_text("{}\n")
+    reference_table = tmp_path / "MatchTable_reference.yaml"
+    reference_table.write_text("0: [reference_logic.yaml, 4]\n")
     _run_parent(gen_sol_table=False)
     assert stale.is_file()
     _run_parent(gen_sol_table=True)
     assert not stale.exists()
+    assert reference_table.read_text() == "0: [reference_logic.yaml, 4]\n"
     assert len(dispatched) == 2
 
 

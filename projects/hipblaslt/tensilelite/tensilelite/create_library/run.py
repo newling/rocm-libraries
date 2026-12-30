@@ -228,9 +228,9 @@ def matchTableName(archs: Collection[str]) -> str:
 
 
 def _removeStaleMatchTables() -> None:
-    """Remove stale suffixed MatchTable_*.yaml files from the working directory."""
-    for stale in Path.cwd().glob("MatchTable_*.yaml"):
-        stale.unlink(missing_ok=True)
+    """Remove stale generated stepping tables from the working directory."""
+    for stepping in _steppingArchs(architectureMap):
+        Path(f"MatchTable_{stepping}.yaml").unlink(missing_ok=True)
 
 
 def removeScratch(outputPath: Union[str, Path], buildTmpPath: Path) -> bool:
