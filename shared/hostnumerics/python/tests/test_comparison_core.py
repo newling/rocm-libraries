@@ -9,6 +9,17 @@ import hostnumerics as hv
 
 
 class ComparisonCoreTests(unittest.TestCase):
+    def test_compare_consumes_selected_indices_once(self):
+        observed = hv.copy_from_numpy(np.zeros(4), layout="compact")
+        expected = hv.copy_from_numpy(np.ones(4), layout="compact")
+        options = hv.ComparisonOptions()
+        order = hv.Permutation([0])
+        report = hv.compare(observed, expected, options, iter(np.array([0, 2])), order)
+        self.assertEqual((report.compared, report.mismatches), (2, 2))
+        self.assertFalse(report.passed)
+        with self.assertRaisesRegex(TypeError, "nonnegative integers"):
+            hv.compare(observed, expected, options, iter([0, -1, 2]), order)
+
     def test_strided_selection_crosses_reversed_padded_rows(self):
         storage = np.arange(42, dtype=np.float32)
         values = storage.reshape(3, 14)[:, 12::-2]
