@@ -25,6 +25,12 @@ inline std::pair<size_t, size_t> evenlyPartitionedRange(size_t count, size_t par
     return {first, first + elementsPerPartition + static_cast<size_t>(partition < remainder)};
 }
 
+inline size_t saturatedProduct(size_t left, size_t right) {
+    if (left != 0 && right > std::numeric_limits<size_t>::max() / left)
+        return std::numeric_limits<size_t>::max();
+    return left * right;
+}
+
 // Count partial chunks too. Use one thread inside a parallel region and at
 // most eight otherwise, unless the caller sets OMP_NUM_THREADS.
 inline int operationThreadCount(size_t workItemCount, size_t minimumWorkItemsPerThread) {

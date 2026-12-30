@@ -35,6 +35,14 @@ gtest_discover_tests(
     TEST_PREFIX "hostnumerics."
 )
 
+add_executable(hostnumerics-gemm-tests gemm_test.cpp)
+target_link_libraries(hostnumerics-gemm-tests PRIVATE roc::hostnumerics GTest::gtest_main)
+gtest_discover_tests(
+    hostnumerics-gemm-tests
+    DISCOVERY_MODE PRE_TEST
+    TEST_PREFIX "hostnumerics."
+)
+
 add_executable(hostnumerics-mx-storage-tests mx_storage_test.cpp)
 target_link_libraries(hostnumerics-mx-storage-tests PRIVATE roc::hostnumerics GTest::gtest_main)
 gtest_discover_tests(

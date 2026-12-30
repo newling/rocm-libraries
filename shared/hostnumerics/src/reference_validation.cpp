@@ -10,6 +10,16 @@
 #include "detail/tensor_storage.hpp"
 
 namespace roc::hostnumerics::detail {
+void requireRank(const Shape& shape, size_t rank, std::string_view operation, const char* name) {
+    if (shape.rank() != rank)
+        throw std::runtime_error(std::string(operation) + " " + name + " must have rank " +
+                                 std::to_string(rank) + ".");
+}
+
+bool tensorStorageRangesOverlap(const Tensor& left, const Tensor& right) {
+    return byteRangesOverlap(left.rawEncodedBackingStorage(), right.rawEncodedBackingStorage());
+}
+
 void requireProvablyDistinctDestinationElementOffsets(const Tensor& destination,
                                                       std::string_view operation,
                                                       const char* destinationName) {
@@ -20,7 +30,6 @@ void requireProvablyDistinctDestinationElementOffsets(const Tensor& destination,
 
 void rejectOverlappingTensorStorage(const Tensor& destination, const Tensor& input,
                                     const char* message) {
-    if (byteRangesOverlap(destination.rawEncodedBackingStorage(), input.rawEncodedBackingStorage()))
-        throw std::runtime_error(message);
+    if (tensorStorageRangesOverlap(destination, input)) throw std::runtime_error(message);
 }
 }  // namespace roc::hostnumerics::detail

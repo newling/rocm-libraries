@@ -12,6 +12,7 @@
 #include <roc/hostnumerics/block_dequantization.hpp>
 #include <roc/hostnumerics/scalar_storage.hpp>
 
+#include "detail/prepared_scalar_storage.hpp"
 #include "detail/runtime_tensor_io.hpp"
 #include "detail/scale_blocking.hpp"
 #include "detail/threading.hpp"

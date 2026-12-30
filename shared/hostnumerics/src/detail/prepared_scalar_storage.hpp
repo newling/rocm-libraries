@@ -57,4 +57,28 @@ Target preparedDecodeScalarKnown(std::span<const std::byte> storage, ptrdiff_t o
     return preparedDecodeScalarKnown<Tag, Target>(storage, offset, operationLoadOptions());
 }
 
+inline constexpr ScalarConversionOptions operationStoreOptions(ScalarType destination) {
+    const IntegerOverflow overflow =
+        destination == ScalarType::Int4 || destination == ScalarType::UInt4
+            ? IntegerOverflow::Saturate
+            : IntegerOverflow::ModuloWrap;
+    return {IntegerRounding::TowardZero,     overflow,
+            FloatingRounding::NearestEven,   FloatingSourcePrecision::Float32,
+            FloatingOverflow::FormatDefault, E8M0Underflow::Nearest};
+}
+
+template <typename Tag>
+void preparedWriteCode(std::span<std::byte> storage, ptrdiff_t offset, ScalarCode<Tag> code) {
+    if constexpr (std::is_void_v<typename Tag::Storage>)
+        writePackedCode(storage, preparedBitOffset(Tag::type, offset), Tag::storageBits, code);
+    else
+        std::memcpy(storage.data() + static_cast<size_t>(offset) * sizeof(code), &code,
+                    sizeof(code));
+}
+
+template <typename Tag, typename Source>
+void preparedEncodeScalarKnown(std::span<std::byte> storage, ptrdiff_t offset, Source value) {
+    const auto code = encodeScalarCode<Tag>(value, operationStoreOptions(Tag::type));
+    preparedWriteCode<Tag>(storage, offset, code);
+}
 }  // namespace roc::hostnumerics::detail

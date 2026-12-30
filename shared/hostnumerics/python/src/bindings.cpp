@@ -39,6 +39,7 @@ NB_MODULE(_hostnumerics, module) {
     roc::hostnumerics::python_bindings::registerIndexRangeBindings(module);
     roc::hostnumerics::python_bindings::registerTensorBindings(module);
     roc::hostnumerics::python_bindings::registerMxBindings(module);
+    roc::hostnumerics::python_bindings::registerGemmBindings(module);
     roc::hostnumerics::python_bindings::registerBlockDequantizationBindings(module);
     module.def("encode_two_of_four_metadata", &roc::hostnumerics::encodeTwoOfFourMetadata,
                "retained_indices"_a, "axis"_a,
