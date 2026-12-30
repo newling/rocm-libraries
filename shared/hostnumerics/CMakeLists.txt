@@ -92,7 +92,6 @@ target_sources(hostnumerics
             include/roc/hostnumerics/comparison.hpp
             include/roc/hostnumerics/mx.hpp
             include/roc/hostnumerics/gemm.hpp
-            include/roc/hostnumerics/operation_types.hpp
             include/roc/hostnumerics/two_of_four_metadata.hpp
 )
 set_target_properties(hostnumerics

@@ -107,6 +107,43 @@ class MatmulTests(unittest.TestCase):
                 )
                 np.testing.assert_array_equal(hv.decode_to_numpy(product), left @ right)
 
+    def test_nonfinite_integer_inputs_and_results(self):
+        real = hv.ScalarType.Float32
+        integer = hv.ScalarType.Int32
+        one = hv.Tensor.from_values(real, [1, 1], [1], CAST)
+        for value in (np.nan, np.inf, -np.inf):
+            operand = hv.Tensor.from_values(real, [1, 1], [value], CAST)
+            # Integer accumulation converts on input. Floating accumulation
+            # defers the conversion until the result is stored.
+            for accumulator in (integer, real):
+                with self.subTest(value=value, accumulator=accumulator):
+                    with self.assertRaisesRegex(RuntimeError, "NaN|infinity"):
+                        hv.matmul(
+                            operand,
+                            one,
+                            integer,
+                            accumulator,
+                            backend=hv.GemmBackend.Blocked,
+                        )
+
+    def test_int32_accumulation_checks_the_rounded_operand(self):
+        integer = hv.ScalarType.Int32
+        one = hv.Tensor.from_values(integer, [1, 1], [1], CAST)
+
+        def product(value):
+            return hv.matmul(
+                hv.Tensor.from_values(integer, [1, 1], [value], CAST),
+                one,
+                integer,
+                integer,
+                compute_type_a=hv.ScalarType.Float16,
+                backend=hv.GemmBackend.Blocked,
+            )
+
+        self.assertEqual(product(65505).values, [65504])
+        with self.assertRaisesRegex(RuntimeError, "infinity"):
+            product(65520)
+
     def test_integer_overflow_and_affine_output(self):
         left = np.asarray(
             [

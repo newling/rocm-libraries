@@ -11,7 +11,7 @@
 #include <type_traits>
 #include <vector>
 
-#include <roc/hostnumerics/operation_types.hpp>
+#include <roc/hostnumerics/gemm.hpp>
 #include <roc/hostnumerics/scalar_storage.hpp>
 
 #include "reference_arithmetic.hpp"

@@ -6,10 +6,16 @@
 #include <optional>
 #include <vector>
 
-#include <roc/hostnumerics/operation_types.hpp>
 #include <roc/hostnumerics/tensor.hpp>
 
 namespace roc::hostnumerics {
+// Selects operand arithmetic applied after input quantization and before
+// multiplication.
+enum class MathMode {
+    Default,
+    XFloat32,  // Truncate Float32 operands to the xfloat32 representation.
+};
+
 // Automatic currently uses the built-in blocked implementation.
 enum class GemmBackend { Automatic, Blocked };
 
