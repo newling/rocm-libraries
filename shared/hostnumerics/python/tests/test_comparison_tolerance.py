@@ -51,6 +51,46 @@ class ComparisonToleranceTests(unittest.TestCase):
                             self.assertEqual(
                                 report.reported_mismatches[0].absolute_difference, delta
                             )
+                        tolerance = hv.find_allclose_tolerance(
+                            observed, expected, [0.0, delta], [0.0], options
+                        )
+                        self.assertEqual(tolerance.absolute, delta)
+
+    def test_one_tolerance_must_cover_both_batches(self):
+        observed = hv.copy_from_numpy(np.array([0.0, 1000.0]), layout="compact")
+        expected = hv.copy_from_numpy(np.array([0.0005, 1005.0]), layout="compact")
+        tolerance = hv.find_allclose_tolerance(
+            observed, expected, [0.0, 0.001], [1e-6, 0.01], hv.ComparisonOptions()
+        )
+        self.assertEqual((tolerance.absolute, tolerance.relative), (0.001, 0.01))
+        options = hv.allclose_comparison_options(
+            tolerance.absolute, tolerance.relative, False
+        )
+        for batch in range(2):
+            report = hv.compare(
+                observed, expected, options, {batch}, hv.Permutation([0])
+            )
+            self.assertTrue(report.passed)
+            self.assertEqual(report.compared, 1)
+
+    def test_tolerance_search_keeps_independent_norm_and_ulp_limits(self):
+        observed = hv.Tensor.from_values(hv.ScalarType.Float64, [1], [1.5], CAST)
+        expected = hv.Tensor.from_values(hv.ScalarType.Float64, [1], [1.0], CAST)
+        options = hv.ComparisonOptions()
+        options.compute_ulp = True
+        options.ulp_type = hv.ScalarType.Float64
+        # Both limits are inclusive. The values are 2^51 binary64 steps apart.
+        for norm, ulps, passes in (
+            (0.5, 2**51, True),
+            (0.25, 2**51, False),
+            (0.5, 1, False),
+        ):
+            options.relative_frobenius_tolerance = norm
+            options.maximum_ulp_tolerance = ulps
+            result = hv.find_allclose_tolerance(
+                observed, expected, [0.5], [0.0], options
+            )
+            self.assertEqual(result is not None, passes)
 
     def test_allclose_requires_explicit_tolerances_and_nan_policy(self):
         with self.assertRaises(TypeError):
@@ -317,6 +357,37 @@ class ComparisonToleranceTests(unittest.TestCase):
         nan_result = hv.compare(nan_observed, nan_expected, equal_nan)
         self.assertTrue(nan_result.passed)
         self.assertEqual(nan_result.matched_nans, 1)
+
+        search_observed = hv.copy_from_numpy(
+            np.asarray([0.09 + 0.09j], dtype=np.complex128), layout="compact"
+        )
+        search_expected = hv.copy_from_numpy(
+            np.asarray([0.0 + 0.0j], dtype=np.complex128), layout="compact"
+        )
+        self.assertIsNone(
+            hv.find_allclose_tolerance(
+                search_observed,
+                search_expected,
+                [0.1],
+                [0.0],
+                options=hv.allclose_comparison_options(1e-8, 1e-5, False),
+            )
+        )
+        componentwise_search = hv.allclose_comparison_options(
+            absolute_tolerance=1e-8, relative_tolerance=1e-5, equal_nans=False
+        )
+        componentwise_search.complex_comparison_mode = (
+            hv.ComplexComparisonMode.Componentwise
+        )
+        self.assertIsNotNone(
+            hv.find_allclose_tolerance(
+                search_observed,
+                search_expected,
+                [0.1],
+                [0.0],
+                componentwise_search,
+            )
+        )
 
     def test_allclose_policies_match_numpy(self):
         real_values = np.asarray(

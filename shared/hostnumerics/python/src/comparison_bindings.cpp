@@ -112,6 +112,10 @@ void registerComparisonBindings(nb::module_& module) {
         .def_prop_ro("passed", &ComparisonReport::passed)
         .def("__str__", &formatComparisonReport);
 
+    nb::class_<ComparisonTolerance>(module, "ComparisonTolerance")
+        .def_ro("absolute", &ComparisonTolerance::absolute)
+        .def_ro("relative", &ComparisonTolerance::relative);
+
     nb::enum_<SentinelRegion>(module, "SentinelRegion")
         .value("Unspecified", SentinelRegion::Unspecified)
         .value("Before", SentinelRegion::Before)
@@ -150,6 +154,16 @@ void registerComparisonBindings(nb::module_& module) {
     module.def("ulp_mantissa_bits", &ulpMantissaBits, "type"_a);
     module.def("ulp_distance", &ulpDistance, "exact"_a, "approximation"_a, "mantissa_bits"_a);
     module.def("encoded_ulp_distance", &encodedUlpDistance, "exact"_a, "approximation"_a, "type"_a);
+    module.def(
+        "find_allclose_tolerance",
+        [](const Tensor& observed, const Tensor& expected,
+           const std::vector<double>& absoluteCandidates,
+           const std::vector<double>& relativeCandidates, const ComparisonOptions& options) {
+            return findAllCloseTolerance(observed, expected,
+                                         std::span<const double>(absoluteCandidates),
+                                         std::span<const double>(relativeCandidates), options);
+        },
+        "observed"_a, "expected"_a, "absolute_candidates"_a, "relative_candidates"_a, "options"_a);
     module.def(
         "check_unwritten_sentinel",
         [](const Tensor& tensor, SentinelRegion region, size_t maxReportedMismatches,

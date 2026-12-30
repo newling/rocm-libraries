@@ -208,6 +208,11 @@ struct ComparisonReport {
     }
 };
 
+struct ComparisonTolerance {
+    double absolute = 0.0;
+    double relative = 0.0;
+};
+
 /// Location supplied by the caller. Inside denotes padding or holes in the allocation.
 enum class SentinelRegion { Unspecified, Before, Inside, After };
 
@@ -278,6 +283,24 @@ ComparisonReport compare(const Tensor& observed, const Tensor& expected,
 /// Formats aggregate comparison evidence and any recorded mismatch samples.
 /// Callers may prepend product-specific context to the returned text.
 std::string formatComparisonReport(const ComparisonReport& report);
+
+/// Returns the first candidate pair, in absolute-major then relative-minor input order, for which
+/// all enabled criteria pass. The search sets the asymmetric absolute and relative tolerances and
+/// all other supplied options remain active, including the complex-value policy.
+std::optional<ComparisonTolerance> findAllCloseTolerance(const Tensor& observed,
+                                                         const Tensor& expected,
+                                                         std::span<const double> absoluteCandidates,
+                                                         std::span<const double> relativeCandidates,
+                                                         ComparisonOptions options);
+
+std::optional<ComparisonTolerance> findAllCloseTolerance(
+    const Tensor& observed, const Tensor& expected, std::span<const double> absoluteCandidates,
+    std::span<const double> relativeCandidates, ComparisonOptions options,
+    const IndexRange& indices, const Permutation& order);
+std::optional<ComparisonTolerance> findAllCloseTolerance(
+    const Tensor& observed, const Tensor& expected, std::span<const double> absoluteCandidates,
+    std::span<const double> relativeCandidates, ComparisonOptions options,
+    const std::set<size_t>& indices, const Permutation& order);
 
 /// Checks `[firstElement, firstElement + elementCount)` and reports absolute storage indices.
 ///

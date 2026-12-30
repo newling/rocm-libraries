@@ -22,6 +22,12 @@ void validateComparisonOptions(const ComparisonOptions& options) {
         throw std::runtime_error("ULP scalar type must be a concrete scalar type.");
 }
 
+bool allCloseOnlyComparison(const ComparisonOptions& options) {
+    return options.allClose && !options.computeElementwiseStatistics && !options.computeFrobenius &&
+           !options.computeUlp && !options.relativeFrobeniusTolerance &&
+           !options.maximumUlpTolerance;
+}
+
 ComponentResult compareComponent(double observed, double expected, const ComparisonOptions& options,
                                  std::optional<double> realDifference) {
     ComponentResult result;

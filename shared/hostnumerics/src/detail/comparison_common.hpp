@@ -32,6 +32,7 @@ struct ComparisonInvocation : ComparisonOptions {
 };
 
 void validateComparisonOptions(const ComparisonOptions& options);
+bool allCloseOnlyComparison(const ComparisonOptions& options);
 
 inline bool zeroElementwiseTolerance(const ComparisonOptions& options) {
     return options.absoluteTolerance == 0.0 && options.relativeTolerance == 0.0;

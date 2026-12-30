@@ -72,6 +72,7 @@ add_library(hostnumerics STATIC
     src/comparison.cpp
     src/comparison_accumulator.cpp
     src/comparison_common.cpp
+    src/comparison_fast_path.cpp
     src/comparison_metrics.cpp
     src/mx.cpp
     src/comparison_sentinel.cpp

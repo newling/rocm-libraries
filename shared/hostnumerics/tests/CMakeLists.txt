@@ -52,7 +52,8 @@ gtest_discover_tests(
 )
 
 add_executable(hostnumerics-comparison-tests comparison_test.cpp comparison_metrics_test.cpp)
-target_link_libraries(hostnumerics-comparison-tests PRIVATE roc::hostnumerics GTest::gtest_main)
+target_link_libraries(hostnumerics-comparison-tests
+    PRIVATE roc::hostnumerics GTest::gtest_main OpenMP::OpenMP_CXX)
 gtest_discover_tests(
     hostnumerics-comparison-tests
     DISCOVERY_MODE PRE_TEST

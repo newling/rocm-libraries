@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include <gtest/gtest.h>
+#include <omp.h>
 
 #include <array>
 #include <bit>
@@ -537,10 +538,80 @@ TEST(Operations, ComparisonProgram) {
                     static_cast<double>(std::numeric_limits<uint64_t>::max()),
             "Runtime comparison overflowed the signed-integer decision.");
 
-    ComparisonOptions allCloseOnly = allCloseComparisonOptions(0.0, 0.0, true);
+    constexpr size_t largeComparisonElements = 600'003;
+    std::vector<float> largeExpected(largeComparisonElements);
+    for (size_t index = 0; index < largeExpected.size(); ++index)
+        largeExpected[index] = static_cast<float>(static_cast<int>(index % 101) - 50);
+    std::vector<float> largeObserved = largeExpected;
+    for (const size_t index : {size_t{3}, largeComparisonElements / 2, largeComparisonElements - 2})
+        largeObserved[index] += 1.0f;
+
+    const Layout largeLayout(Shape{3, largeComparisonElements / 3}, {1, 3}, 0);
+    const Tensor largeObservedTensor =
+        Tensor::copyNativeStorage(largeLayout, std::span<const float>(largeObserved));
+    const Tensor largeExpectedTensor =
+        Tensor::copyNativeStorage(largeLayout, std::span<const float>(largeExpected));
+    ComparisonOptions parallelOptions;
+    parallelOptions.computeFrobenius = false;
+    parallelOptions.computeUlp = true;
+    parallelOptions.ulpType = ScalarType::Float32;
+    parallelOptions.maxReportedMismatches = 3;
+
+    const int previousThreads = omp_get_max_threads();
+    omp_set_num_threads(2);
+    const ComparisonReport parallelResult =
+        compare(largeObservedTensor, largeExpectedTensor, parallelOptions,
+                IndexRange::all(largeObservedTensor.elementCount()), Permutation{1, 0});
+    omp_set_num_threads(1);
+    const ComparisonReport serialResult =
+        compare(largeObservedTensor, largeExpectedTensor, parallelOptions,
+                IndexRange::all(largeObservedTensor.elementCount()), Permutation{1, 0});
+    omp_set_num_threads(previousThreads);
+    require(parallelResult.compared == serialResult.compared &&
+                parallelResult.mismatches == serialResult.mismatches &&
+                parallelResult.matchedNaNs == serialResult.matchedNaNs &&
+                parallelResult.matchedInfinities == serialResult.matchedInfinities &&
+                parallelResult.nonFiniteMismatches == serialResult.nonFiniteMismatches &&
+                parallelResult.maxAbsoluteDifference == serialResult.maxAbsoluteDifference &&
+                parallelResult.maxRelativeDifference == serialResult.maxRelativeDifference &&
+                parallelResult.maximumUlp == serialResult.maximumUlp &&
+                parallelResult.sumUlp == serialResult.sumUlp &&
+                parallelResult.reportedMismatches.size() == 3,
+            "Parallel comparison reduction changed aggregate evidence.");
+    for (size_t index = 0; index < parallelResult.reportedMismatches.size(); ++index)
+        require(parallelResult.reportedMismatches[index].index ==
+                    serialResult.reportedMismatches[index].index,
+                "Parallel comparison reduction changed mismatch report order.");
+
+    ComparisonOptions allCloseOnly = allCloseComparisonOptions(1.0, 0.0, true);
     allCloseOnly.computeElementwiseStatistics = false;
     allCloseOnly.computeFrobenius = false;
     allCloseOnly.maxReportedMismatches = 0;
+    const ComparisonReport tolerantParallelResult =
+        compare(largeObservedTensor, largeExpectedTensor, allCloseOnly);
+    require(tolerantParallelResult.passed() &&
+                tolerantParallelResult.compared == largeComparisonElements,
+            "Parallel all-close comparison rejected values within tolerance.");
+    allCloseOnly.absoluteTolerance = 0.0;
+    const ComparisonReport exactParallelResult =
+        compare(largeObservedTensor, largeExpectedTensor, allCloseOnly);
+    require(!exactParallelResult.passed() && exactParallelResult.mismatches == 3,
+            "Parallel all-close comparison lost mismatches.");
+
+    const Layout largeLastDimensionLayout =
+        Layout::contiguousLastDimensionFastest(largeLayout.shape());
+    const Tensor largeLastDimensionObserved =
+        Tensor::copyNativeStorage(largeLastDimensionLayout, std::span<const float>(largeObserved));
+    const Tensor largeLastDimensionExpected =
+        Tensor::copyNativeStorage(largeLastDimensionLayout, std::span<const float>(largeExpected));
+
+    const ComparisonReport lastDimensionParallelResult = compare(
+        largeLastDimensionObserved, largeLastDimensionExpected, allCloseOnly,
+        IndexRange::all(largeLastDimensionObserved.elementCount()), Permutation::identity(2));
+    require(!lastDimensionParallelResult.passed() &&
+                lastDimensionParallelResult.compared == largeComparisonElements &&
+                lastDimensionParallelResult.mismatches == 3,
+            "Last-dimension-fast parallel all-close comparison lost mismatches.");
 
     const std::array<float, 4> explicitlySelectedObserved{9.0f, 1.0f, 2.0f, 3.0f};
     const std::array<float, 4> explicitlySelectedExpected{0.0f, 1.0f, 2.0f, 3.0f};

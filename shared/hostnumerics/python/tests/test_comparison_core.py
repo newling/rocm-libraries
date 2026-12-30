@@ -79,6 +79,15 @@ class ComparisonCoreTests(unittest.TestCase):
             hv.compare(view, expected, options=hv.ComparisonOptions()).passed
         )
 
+        tolerance = hv.find_allclose_tolerance(
+            view,
+            expected,
+            [0.0],
+            [0.0],
+            options=hv.allclose_comparison_options(1e-8, 1e-5, False),
+        )
+        self.assertIsNotNone(tolerance)
+        self.assertEqual(tolerance.absolute, 0.0)
         self.assertTrue(
             hv.check_unused_tensor_storage(
                 view,
@@ -243,6 +252,19 @@ class ComparisonCoreTests(unittest.TestCase):
             hv.encoded_ulp_distance(1.0, 2.0, hv.ScalarType.E5M3),
             8.0,
         )
+
+        candidates = [1e-6, 1e-5, 1e-4, 1e-3]
+        tolerance = hv.find_allclose_tolerance(
+            hv.copy_from_numpy(
+                np.asarray([1.00009], dtype=np.float64), layout="compact"
+            ),
+            hv.copy_from_numpy(np.asarray([1.0], dtype=np.float64), layout="compact"),
+            candidates,
+            [0.0],
+            options=hv.allclose_comparison_options(1e-8, 1e-5, False),
+        )
+        self.assertIsNotNone(tolerance)
+        self.assertEqual(tolerance.absolute, 1e-4)
 
         sentinel_values = np.full(5, np.inf, dtype=np.float32)
         sentinel = hv.Tensor.from_storage(

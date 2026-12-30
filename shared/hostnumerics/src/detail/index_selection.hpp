@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <functional>
 #include <set>
@@ -42,6 +43,17 @@ class IndexSelection {
 
     const Permutation& order() const noexcept {
         return m_order;
+    }
+
+    size_t size() const {
+        if (const auto* range = asRange()) return range->count();
+        return std::get<std::vector<size_t>>(m_indices).size();
+    }
+
+    size_t operator[](size_t ordinal) const {
+        assert(ordinal < size());
+        if (const auto* range = asRange()) return range->start() + ordinal * range->stride();
+        return std::get<std::vector<size_t>>(m_indices)[ordinal];
     }
 
     const IndexRange* asRange() const noexcept {

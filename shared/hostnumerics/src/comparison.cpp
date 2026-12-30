@@ -21,23 +21,57 @@
 
 #include "detail/comparison_accumulator.hpp"
 #include "detail/comparison_common.hpp"
+#include "detail/comparison_fast_path.hpp"
 #include "detail/comparison_value.hpp"
 #include "detail/index_iteration.hpp"
 #include "detail/layout_iteration.hpp"
+#include "detail/threading.hpp"
 
 namespace roc::hostnumerics {
 namespace {
-// Dispatch once per strided run. Coordinate traversal is independent of the codec.
+// Dispatch once per strided run. Scheduling and coordinate traversal are independent of the codec.
 using AccumulateRun =
     std::function<void(detail::ComparisonAccumulator&, const detail::OffsetRun<2>&)>;
 
 ComparisonReport accumulateRuns(const Tensor& observed, const Tensor& expected,
                                 const detail::ComparisonInvocation& options,
                                 const AccumulateRun& accumulate) {
+    const size_t selectedCount = options.selection.size();
+    constexpr size_t minimumElementsPerThread = 500'000;
+    // Keep norm accumulation serial so its rounding order is independent of the OpenMP runtime.
+    // Complete selections can be partitioned into ordered logical ranges without materializing
+    // indices; sparse selections retain their existing traversal.
+    const int threadCount =
+        selectedCount == observed.elementCount() && !options.computeFrobenius
+            ? detail::operationThreadCount(selectedCount, minimumElementsPerThread)
+            : 1;
+
+    if (threadCount <= 1) {
+        detail::ComparisonAccumulator accumulator(options, observed.shape());
+        options.selection.forEachRun(
+            std::array{&observed.layout(), &expected.layout()},
+            [&](const detail::OffsetRun<2>& run) { accumulate(accumulator, run); });
+        return accumulator.finish();
+    }
+
+    const size_t partitionCount = static_cast<size_t>(threadCount);
+    std::vector<detail::ComparisonAccumulator> partials;
+    partials.reserve(partitionCount);
+    for (int thread = 0; thread < threadCount; ++thread)
+        partials.emplace_back(options, observed.shape());
+
+    detail::forEachParallelIndex(
+        partitionCount, selectedCount, true, minimumElementsPerThread, [&](size_t partition) {
+            const auto [firstSelected, pastLastSelected] =
+                detail::evenlyPartitionedRange(selectedCount, partitionCount, partition);
+            detail::forEachOffsetRun(
+                std::array{&observed.layout(), &expected.layout()}, options.selection.order(),
+                IndexRange(firstSelected, pastLastSelected, 1),
+                [&](const detail::OffsetRun<2>& run) { accumulate(partials[partition], run); });
+        });
+
     detail::ComparisonAccumulator accumulator(options, observed.shape());
-    options.selection.forEachRun(
-        std::array{&observed.layout(), &expected.layout()},
-        [&](const detail::OffsetRun<2>& run) { accumulate(accumulator, run); });
+    for (auto& partial : partials) accumulator.merge(std::move(partial));
     return accumulator.finish();
 }
 
@@ -183,6 +217,22 @@ static ComparisonReport compareBound(const Tensor& observed, const Tensor& expec
     const auto observedStorage = observed.rawEncodedBackingStorage();
     const auto expectedStorage = expected.rawEncodedBackingStorage();
 
+    if (observed.type() == expected.type()) {
+        if (const auto encoded = detail::exactEncodedComparisonReport(observed, expected, options))
+            return *encoded;
+    }
+
+    if (observed.type() == expected.type() && detail::allCloseOnlyComparison(options) &&
+        !options.reportMatchingElements) {
+        ComparisonReport result;
+        result.allCloseEvaluated = true;
+        result.compared = options.selection.size();
+        result.mismatches = detail::countAllCloseMismatches(observed, expected, options,
+                                                            detail::MismatchCount::All);
+        result.allClosePassed = result.mismatches == 0;
+        if (result.allClosePassed || options.maxReportedMismatches == 0) return result;
+    }
+
     if (detail::isIntegralCategory(scalarTypeInfo(observed.type()).category) &&
         detail::isIntegralCategory(scalarTypeInfo(expected.type()).category)) {
         if (observed.type() != expected.type())
@@ -203,6 +253,15 @@ static ComparisonReport compareBound(const Tensor& observed, const Tensor& expec
         });
     } else if (observed.type() == expected.type()) {
         return visitScalarType(observed.type(), [&]<typename Tag>() {
+            if constexpr (scalarTypeInfo(Tag::type).category == ScalarCategory::FloatingPoint) {
+                if (detail::frobeniusOnlyComparison(options))
+                    return accumulateRuns(observed, expected, options,
+                                          [&](detail::ComparisonAccumulator& accumulator,
+                                              const detail::OffsetRun<2>& run) {
+                                              accumulator.observeNorms<Tag>(run, observedStorage,
+                                                                            expectedStorage);
+                                          });
+            }
             return accumulateComparison(
                 observed, expected, options,
                 [&](detail::ComparisonAccumulator& accumulator, size_t logicalIndex,
@@ -309,4 +368,63 @@ std::string formatComparisonReport(const ComparisonReport& report) {
     return output.str();
 }
 
+std::optional<ComparisonTolerance> findAllCloseTolerance(const Tensor& observed,
+                                                         const Tensor& expected,
+                                                         std::span<const double> absoluteCandidates,
+                                                         std::span<const double> relativeCandidates,
+                                                         ComparisonOptions options) {
+    return findAllCloseTolerance(observed, expected, absoluteCandidates, relativeCandidates,
+                                 options, IndexRange::all(observed.elementCount()),
+                                 Permutation::identity(observed.shape().rank()));
+}
+
+template <typename Indices>
+static std::optional<ComparisonTolerance> findTolerance(
+    const Tensor& observed, const Tensor& expected, std::span<const double> absoluteCandidates,
+    std::span<const double> relativeCandidates, ComparisonOptions options, const Indices& indices,
+    const Permutation& order) {
+    if (absoluteCandidates.empty() || relativeCandidates.empty()) return std::nullopt;
+    detail::ComparisonInvocation invocation(options, observed.shape(), indices, order);
+    detail::validateComparisonOptions(invocation);
+    // The search returns only a tolerance. Keep all criteria, but skip unused diagnostics.
+    invocation.computeElementwiseStatistics = false;
+    invocation.computeFrobenius = options.relativeFrobeniusTolerance.has_value();
+    invocation.computeUlp = options.maximumUlpTolerance.has_value();
+    invocation.reportMatchingElements = false;
+    invocation.maxReportedMismatches = 0;
+    const bool onlyAllClose = observed.type() == expected.type() &&
+                              observed.shape() == expected.shape() &&
+                              detail::allCloseOnlyComparison(invocation);
+    if (onlyAllClose && detail::exactEncodedComparisonReport(observed, expected, invocation))
+        return ComparisonTolerance{absoluteCandidates.front(), relativeCandidates.front()};
+    const auto passesCandidate = [&] {
+        if (!onlyAllClose) return compareBound(observed, expected, invocation).passed();
+        return detail::countAllCloseMismatches(observed, expected, invocation,
+                                               detail::MismatchCount::Any) == 0;
+    };
+    for (double absolute : absoluteCandidates) {
+        for (double relative : relativeCandidates) {
+            invocation.absoluteTolerance = absolute;
+            invocation.relativeTolerance = relative;
+            if (passesCandidate()) return ComparisonTolerance{absolute, relative};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<ComparisonTolerance> findAllCloseTolerance(
+    const Tensor& observed, const Tensor& expected, std::span<const double> absoluteCandidates,
+    std::span<const double> relativeCandidates, ComparisonOptions options,
+    const IndexRange& indices, const Permutation& order) {
+    return findTolerance(observed, expected, absoluteCandidates, relativeCandidates, options,
+                         indices, order);
+}
+
+std::optional<ComparisonTolerance> findAllCloseTolerance(
+    const Tensor& observed, const Tensor& expected, std::span<const double> absoluteCandidates,
+    std::span<const double> relativeCandidates, ComparisonOptions options,
+    const std::set<size_t>& indices, const Permutation& order) {
+    return findTolerance(observed, expected, absoluteCandidates, relativeCandidates, options,
+                         indices, order);
+}
 }  // namespace roc::hostnumerics

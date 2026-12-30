@@ -316,20 +316,66 @@ TEST(Operations, ComparisonMetrics) {
     require(signedZeroNaNResult.passed() && signedZeroNaNResult.matchedNaNs == 1,
             "Logical complex NaN matching did not preserve NumPy signed-zero behavior.");
 
-    std::vector<float> samples(10004, 0.0f);
+    const std::array<double, 4> absoluteCandidates{1e-6, 1e-5, 1e-4, 1e-3};
+    const std::array<double, 1> relativeCandidates{0.0};
+    const std::array<double, 1> closeObserved{1.00009};
+    const std::array<double, 1> closeExpected{1.0};
+    const auto tolerance = findAllCloseTolerance(
+        Tensor::copyNativeStorage(std::span<const double>(closeObserved)),
+        Tensor::copyNativeStorage(std::span<const double>(closeExpected)),
+        std::span<const double>(absoluteCandidates), std::span<const double>(relativeCandidates),
+        allCloseComparisonOptions(1e-8, 1e-5, false));
+    require(tolerance && tolerance->absolute == 1e-4 && tolerance->relative == 0.0,
+            "Allclose tolerance search selected the wrong candidate.");
+
+    // Take every other value across two partitions. Errors straddle the split and
+    // end the last partial block. Even positions must never enter the search.
+    constexpr size_t selectedCount = 500'002;
+    std::vector<float> samples(2 * selectedCount + 1, 0.0f);
     const auto zeros = Tensor::copyNativeStorage(std::span(samples));
-    samples.front() = samples.back() = std::numeric_limits<float>::quiet_NaN();
-    samples[2] = 0.25f;
+    samples[selectedCount] = std::numeric_limits<float>::quiet_NaN();
+    samples[selectedCount - 1] = 0.25f;
+    samples[selectedCount + 1] = 0.5f;
     samples[samples.size() - 2] = 2.0f;
     const auto withErrors = Tensor::copyNativeStorage(std::span(samples));
-    const IndexRange interior(1, samples.size() - 1, 1);
+    const IndexRange interior(1, samples.size() - 1, 2);
     auto elementwise = allCloseComparisonOptions(0.0, 0.0, false);
     elementwise.computeElementwiseStatistics = false;
     elementwise.computeFrobenius = false;
     elementwise.maxReportedMismatches = 0;
     const auto errors = compare(withErrors, zeros, elementwise, interior, Permutation::identity(1));
-    require(errors.compared == interior.count() && errors.mismatches == 2,
+    require(errors.compared == selectedCount && errors.mismatches == 3,
             "A comparison report must count every mismatch in the selected range.");
+    const std::array<double, 3> inPreferenceOrder{1.0, 3.0, 2.0};
+    const auto firstPassing =
+        findAllCloseTolerance(withErrors, zeros, inPreferenceOrder, relativeCandidates, elementwise,
+                              interior, Permutation::identity(1));
+    require(firstPassing && firstPassing->absolute == 3.0,
+            "Tolerance search must check the whole selection and preserve candidate order.");
+
+    const std::array<std::complex<double>, 1> complexSearchObserved{
+        std::complex<double>(0.09, 0.09)};
+    const std::array<std::complex<double>, 1> complexSearchExpected{std::complex<double>(0.0, 0.0)};
+    const std::array<double, 1> complexSearchAbsoluteCandidates{0.1};
+    const std::array<double, 1> complexSearchRelativeCandidates{0.0};
+    require(
+        !findAllCloseTolerance(
+            Tensor::copyNativeStorage(std::span<const std::complex<double>>(complexSearchObserved)),
+            Tensor::copyNativeStorage(std::span<const std::complex<double>>(complexSearchExpected)),
+            std::span<const double>(complexSearchAbsoluteCandidates),
+            std::span<const double>(complexSearchRelativeCandidates),
+            allCloseComparisonOptions(1e-8, 1e-5, false)),
+        "Allclose tolerance search defaulted complex values to componentwise comparison.");
+    ComparisonOptions componentwiseSearch = allCloseComparisonOptions(1e-8, 1e-5, false);
+    componentwiseSearch.complexComparisonMode = ComplexComparisonMode::Componentwise;
+    require(
+        findAllCloseTolerance(
+            Tensor::copyNativeStorage(std::span<const std::complex<double>>(complexSearchObserved)),
+            Tensor::copyNativeStorage(std::span<const std::complex<double>>(complexSearchExpected)),
+            std::span<const double>(complexSearchAbsoluteCandidates),
+            std::span<const double>(complexSearchRelativeCandidates), componentwiseSearch)
+            .has_value(),
+        "Allclose tolerance search did not preserve explicit componentwise comparison.");
 
     std::array<float, 5> rangedSentinel{
         std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(),

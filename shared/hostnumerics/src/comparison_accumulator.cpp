@@ -56,6 +56,15 @@ void SquareSum::addScaled(ScaledMagnitude magnitude) {
     }
 }
 
+void SquareSum::merge(const SquareSum& other) {
+    m_squares += other.m_squares;
+    m_maximum = std::max(m_maximum, other.m_maximum);
+    m_largeSquares += other.m_largeSquares;
+    m_smallSquares += other.m_smallSquares;
+    m_largeMaximum = std::max(m_largeMaximum, other.m_largeMaximum);
+    m_smallMaximum = std::max(m_smallMaximum, other.m_smallMaximum);
+}
+
 ScaledMagnitude SquareSum::norm() const {
     if constexpr (longDoubleSquaresBinary64) return {std::sqrt(m_squares), 0};
     // Fold the smaller sums into the largest nonzero one. Where scaling underflows, those terms
@@ -289,6 +298,36 @@ void ComparisonAccumulator::observe(size_t logicalIndex, ptrdiff_t observedOffse
     }
 
     if (m_options.allClose && !close) ++m_result.mismatches;
+}
+
+void ComparisonAccumulator::merge(ComparisonAccumulator&& other) {
+    m_result.compared += other.m_result.compared;
+    m_result.mismatches += other.m_result.mismatches;
+    m_result.matchedNaNs += other.m_result.matchedNaNs;
+    m_result.matchedInfinities += other.m_result.matchedInfinities;
+    m_result.nonFiniteMismatches += other.m_result.nonFiniteMismatches;
+    m_result.maxAbsoluteDifference =
+        std::max(m_result.maxAbsoluteDifference, other.m_result.maxAbsoluteDifference);
+    m_result.maxRelativeDifference =
+        std::max(m_result.maxRelativeDifference, other.m_result.maxRelativeDifference);
+    m_result.maximumUlp = std::max(m_result.maximumUlp, other.m_result.maximumUlp);
+    m_result.sumUlp += other.m_result.sumUlp;
+    m_result.ulpCompared += other.m_result.ulpCompared;
+    m_differenceNorm.merge(other.m_differenceNorm);
+    m_observedNorm.merge(other.m_observedNorm);
+    m_expectedNorm.merge(other.m_expectedNorm);
+    m_excludedDifference = larger(m_excludedDifference, other.m_excludedDifference);
+    m_sawNonFinite = m_sawNonFinite || other.m_sawNonFinite;
+
+    const auto appendSamples = [&](std::vector<Mismatch>& destination,
+                                   std::vector<Mismatch>& source) {
+        for (Mismatch& sample : source) {
+            if (destination.size() >= m_options.maxReportedMismatches) break;
+            destination.push_back(std::move(sample));
+        }
+    };
+    appendSamples(m_result.reportedMismatches, other.m_result.reportedMismatches);
+    appendSamples(m_result.reportedComparisons, other.m_result.reportedComparisons);
 }
 
 ComparisonReport ComparisonAccumulator::finish() {
