@@ -1,0 +1,72 @@
+// Copyright Advanced Micro Devices, Inc., or its affiliates.
+// SPDX-License-Identifier: MIT
+
+#pragma once
+
+#include <omp.h>
+
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <cstdlib>
+#include <exception>
+#include <limits>
+#include <utility>
+
+namespace roc::hostnumerics::detail {
+// Returns [first, pastLast) of `partition` when [0, count) is split into
+// `partitionCount` contiguous ranges whose sizes differ by at most one.
+inline std::pair<size_t, size_t> evenlyPartitionedRange(size_t count, size_t partitionCount,
+                                                        size_t partition) noexcept {
+    assert(partition < partitionCount);
+    const size_t elementsPerPartition = count / partitionCount;
+    const size_t remainder = count % partitionCount;
+    const size_t first = partition * elementsPerPartition + std::min(partition, remainder);
+    return {first, first + elementsPerPartition + static_cast<size_t>(partition < remainder)};
+}
+
+// Count partial chunks too. Use one thread inside a parallel region and at
+// most eight otherwise, unless the caller sets OMP_NUM_THREADS.
+inline int operationThreadCount(size_t workItemCount, size_t minimumWorkItemsPerThread) {
+    constexpr int defaultMaximumThreadCount = 8;
+    if (workItemCount == 0 || omp_in_parallel()) return 1;
+
+    const int runtimeMaximum = std::max(1, omp_get_max_threads());
+    const char* configuredThreadCount = std::getenv("OMP_NUM_THREADS");
+    const int maximum = configuredThreadCount != nullptr && configuredThreadCount[0] != '\0'
+                            ? runtimeMaximum
+                            : std::min(runtimeMaximum, defaultMaximumThreadCount);
+    const size_t usefulThreadCount = std::max(
+        size_t{1}, workItemCount / minimumWorkItemsPerThread +
+                       static_cast<size_t>(workItemCount % minimumWorkItemsPerThread != 0));
+    return static_cast<int>(std::min(usefulThreadCount, static_cast<size_t>(maximum)));
+}
+
+// An exception cannot leave an OpenMP parallel region. Finish the parallel
+// loop and rethrow the first captured exception on the calling thread.
+template <typename Function>
+void forEachParallelIndex(size_t count, size_t workItemCount, bool canParallelize,
+                          size_t minimumWorkItemsPerThread, Function&& function) {
+    const int threadCount = std::min<int>(
+        canParallelize ? operationThreadCount(workItemCount, minimumWorkItemsPerThread) : 1,
+        static_cast<int>(std::min(count, static_cast<size_t>(std::numeric_limits<int>::max()))));
+    if (threadCount > 1 && count <= static_cast<size_t>(std::numeric_limits<ptrdiff_t>::max())) {
+        std::exception_ptr error;
+#pragma omp parallel for schedule(static) num_threads(threadCount)
+        for (ptrdiff_t index = 0; index < static_cast<ptrdiff_t>(count); ++index) {
+            try {
+                function(static_cast<size_t>(index));
+            } catch (...) {
+#pragma omp critical(hostnumerics_parallel_error)
+                {
+                    if (!error) error = std::current_exception();
+                }
+            }
+        }
+        if (error) std::rethrow_exception(error);
+        return;
+    }
+    for (size_t index = 0; index < count; ++index) function(index);
+}
+
+}  // namespace roc::hostnumerics::detail
